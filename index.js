@@ -1,43 +1,211 @@
 
 import * as Utils from "./utils.js";
+import { ZipDirectory } from "./zip.js";
 
 let hostName = "";				// name of host folder, e.g. "host", "host2"...
 let swScope = "";				// scope of Service Worker
-let folderHandle = null;		// File system API handle (or polyfill) of folder to serve
+let source = null;				// { kind: "folder" | "zip", handle, name } picked by the user
+let serveHandle = null;			// directory handle files are served from (may be a RAM copy)
 let folderName = "";
 let hasIndexHtml = false;		// True if root directory has index.html
 
 const pickFolderButton = document.getElementById("pickfolder");
 const inputFolderElem = document.getElementById("inputfolder");
+const inputZipElem = document.getElementById("inputzip");
+const folderRamCheckbox = document.getElementById("folderram");
+const zipRamCheckbox = document.getElementById("zipram");
+const zipUnzipCheckbox = document.getElementById("zipunzip");
+const zipUnzipLabel = document.getElementById("zipunzip-label");
+const loadStatusElem = document.getElementById("loadstatus");
+const sourceErrorElem = document.getElementById("sourceerror");
+const tabFolderButton = document.getElementById("tab-folder");
+const tabZipButton = document.getElementById("tab-zip");
+const sourceFolderElem = document.getElementById("source-folder");
+const sourceZipElem = document.getElementById("source-zip");
+
+function SelectSource(kind)
+{
+	const isZip = kind === "zip";
+
+	tabFolderButton.classList.toggle("active", !isZip);
+	tabZipButton.classList.toggle("active", isZip);
+	tabFolderButton.setAttribute("aria-selected", String(!isZip));
+	tabZipButton.setAttribute("aria-selected", String(isZip));
+	sourceFolderElem.hidden = isZip;
+	sourceZipElem.hidden = !isZip;
+}
+
+function ShowLoadStatus(text)
+{
+	loadStatusElem.textContent = text;
+	loadStatusElem.hidden = !text;
+}
+
+function ShowSourceError(text)
+{
+	sourceErrorElem.textContent = text;
+	sourceErrorElem.hidden = !text;
+}
+
+// Unzipping into RAM only makes sense once the archive itself is kept in memory
+function SyncZipRamControls()
+{
+	const zipInRam = zipRamCheckbox.checked;
+	zipUnzipCheckbox.disabled = !zipInRam;
+	if (!zipInRam)
+		zipUnzipCheckbox.checked = false;
+
+	zipUnzipLabel.classList.toggle("is-disabled", !zipInRam);
+}
+
+// Check the root for index.html, then ask the SW to start hosting
+async function StartHosting(handle, name)
+{
+	serveHandle = handle;
+	folderName = name;
+
+	try {
+		await serveHandle.getFileHandle("index.html");
+		hasIndexHtml = true;
+	}
+	catch
+	{
+		hasIndexHtml = false;
+	}
+
+	// Ensure SW ready then tell it to start hosting for this client
+	await Utils.WaitForSWReady();
+
+	Utils.PostToSW({
+		type: "host-start"
+	});
+}
+
+// Copy every file of a folder into memory, reusing the webkitdirectory polyfill
+async function CopyFolderToRam(dirHandle)
+{
+	const ramFolder = new Utils.FakeDirectory(dirHandle.name);
+	let count = 0;
+
+	async function Walk(handle, prefix)
+	{
+		for await (const [name, child] of handle.entries())
+		{
+			if (child.kind === "directory")
+			{
+				await Walk(child, `${prefix}${name}/`);
+				continue;
+			}
+
+			ramFolder.AddFile(`${prefix}${name}`, await child.getFile());
+			++count;
+
+			if (count % 50 === 0)
+				ShowLoadStatus(`Copied ${count} files into RAM…`);
+		}
+	}
+
+	await Walk(dirHandle, "");
+	return ramFolder;
+}
+
+// Turn the picked source into the handle to serve from, honouring the RAM options
+async function PrepareSource()
+{
+	ShowSourceError("");
+
+	if (source.kind === "zip")
+	{
+		const zipInRam = zipRamCheckbox.checked;
+		const unzipIntoRam = zipInRam && zipUnzipCheckbox.checked;
+
+		if (zipInRam)
+			ShowLoadStatus(unzipIntoRam ? "Reading and unpacking zip into RAM…" : "Reading zip into RAM…");
+		else
+			ShowLoadStatus("");
+
+		const zipFolder = await ZipDirectory.Open(source.handle, {
+			intoRam: zipInRam,
+			unzipIntoRam,
+			onProgress: (done, total) => ShowLoadStatus(`Unpacked ${done} of ${total} files into RAM…`)
+		});
+
+		await StartHosting(zipFolder, source.name);
+
+		if (zipInRam)
+			ShowLoadStatus(`Zip held in RAM${unzipIntoRam ? " and unpacked" : ""}.`);
+		else
+			ShowLoadStatus("");
+
+		return;
+	}
+
+	if (folderRamCheckbox.checked)
+	{
+		ShowLoadStatus("Copying folder into RAM…");
+		const ramFolder = await CopyFolderToRam(source.handle);
+		await StartHosting(ramFolder, source.name);
+		ShowLoadStatus(`Folder held in RAM (${source.name}).`);
+	}
+	else
+	{
+		ShowLoadStatus("");
+		await StartHosting(source.handle, source.name);
+	}
+}
+
+async function UseSource(newSource)
+{
+	source = newSource;
+
+	try {
+		await PrepareSource();
+	}
+	catch (err)
+	{
+		console.error("Unable to host source: ", err);
+		ShowLoadStatus("");
+		ShowSourceError(`Could not open '${newSource.name}': ${err.message || err}`);
+	}
+}
+
+// Re-host the same source when a memory option changes. The SW re-uses this
+// client's host name, so the URL already shown keeps working.
+async function RestartIfHosting()
+{
+	if (!source || !hostName)
+		return;
+
+	try {
+		await PrepareSource();
+	}
+	catch (err)
+	{
+		console.error("Unable to re-host source: ", err);
+		ShowLoadStatus("");
+		ShowSourceError(`Could not re-open '${source.name}': ${err.message || err}`);
+	}
+}
+
+tabFolderButton.addEventListener("click", () => SelectSource("folder"));
+tabZipButton.addEventListener("click", () => SelectSource("zip"));
+zipRamCheckbox.addEventListener("change", () =>
+{
+	SyncZipRamControls();
+	RestartIfHosting();
+});
+zipUnzipCheckbox.addEventListener("change", RestartIfHosting);
+folderRamCheckbox.addEventListener("change", RestartIfHosting);
+SyncZipRamControls();
 
 // Use File System API if available
 if (window.showDirectoryPicker)
 {
-	async function InitFolderHandle()
-	{
-		folderName = folderHandle.name;
-		
-		// Check if folder has index.html file
-		try {
-			await folderHandle.getFileHandle("index.html");
-			hasIndexHtml = true;
-		}
-		catch
-		{
-			hasIndexHtml = false;
-		}
-		
-		// Ensure SW ready then tell it to start hosting for this client
-		await Utils.WaitForSWReady();
-		
-		Utils.PostToSW({
-			type: "host-start"
-		});
-	};
-	
 	pickFolderButton.removeAttribute("hidden");
 	pickFolderButton.addEventListener("click", async () =>
 	{
+		let folderHandle = null;
+
 		try {
 			// Pick folder
 			folderHandle = await window.showDirectoryPicker();
@@ -46,16 +214,20 @@ if (window.showDirectoryPicker)
 		{
 			console.log("Exception picking folder: ", err);
 		}
-		
+
 		if (!folderHandle)
 			return;
-		
-		await InitFolderHandle();
-		
+
+		await UseSource({
+			kind: "folder",
+			handle: folderHandle,
+			name: folderHandle.name
+		});
+
 		// Write this folder handle to storage so it can be re-used next time
 		await Utils.storageSet("folder", folderHandle);
 	});
-	
+
 	// Check if a folder handle is in storage. If so show a button to re-use it,
 	// since it will require a gesture to request permission to read from it.
 	const savedFolderHandle = await Utils.storageGet("folder");
@@ -69,12 +241,15 @@ if (window.showDirectoryPicker)
 			const permission = await savedFolderHandle.requestPermission({
 				mode: "read"
 			});
-			
+
 			if (permission === "granted")
 			{
 				useLastFolderButton.setAttribute("hidden", "");
-				folderHandle = savedFolderHandle;
-				await InitFolderHandle();
+				await UseSource({
+					kind: "folder",
+					handle: savedFolderHandle,
+					name: savedFolderHandle.name
+				});
 			}
 		});
 	}
@@ -85,9 +260,9 @@ else
 	async function InitFileList()
 	{
 		// Use a polyfill to make these files look like the File System Access API
-		folderName = "";
-		folderHandle = new Utils.FakeDirectory("");
-		
+		let name = "";
+		const fakeFolder = new Utils.FakeDirectory("");
+
 		for (const file of inputFolderElem.files)
 		{
 			let pathStr = file.webkitRelativePath;
@@ -97,34 +272,48 @@ else
 			let i = pathStr.indexOf("/");
 			if (i !== -1)
 			{
-				if (!folderName)
-					folderName = pathStr.substr(0, i);
-				
+				if (!name)
+					name = pathStr.substr(0, i);
+
 				pathStr = pathStr.substr(i + 1);
 			}
-			
+
 			// Add this file to the folder structure
-			folderHandle.AddFile(pathStr, file);
+			fakeFolder.AddFile(pathStr, file);
 		}
-		
-		hasIndexHtml = folderHandle.HasFile("index.html");
-		
-		// Ensure SW ready then tell it to start hosting for this client
-		await Utils.WaitForSWReady();
-		
-		Utils.PostToSW({
-			type: "host-start"
+
+		await UseSource({
+			kind: "folder",
+			handle: fakeFolder,
+			name
 		});
 	};
-	
+
 	inputFolderElem.removeAttribute("hidden");
 	inputFolderElem.addEventListener("change", InitFileList);
-	
+
 	// If browser has remembered file list, e.g. Firefox reloading page, init immediately
 	if (inputFolderElem.files.length > 0)
 		InitFileList();
 }
 
+// Zip source. Works in any browser with DecompressionStream support.
+inputZipElem.addEventListener("change", () =>
+{
+	const file = inputZipElem.files[0];
+
+	// Clear the input so choosing the same archive again still fires a change event
+	inputZipElem.value = "";
+
+	if (!file)
+		return;
+
+	UseSource({
+		kind: "zip",
+		handle: file,
+		name: file.name.replace(/\.zip$/i, "")
+	});
+});
 Utils.RegisterSW();
 await Utils.WaitForSWReady();
 
@@ -198,7 +387,7 @@ async function HandleFetch(e)
 		// polyfill when using webkitdirectory fallback.
 		const subfolderArr = relativeUrl.split("/");
 		
-		let curFolderHandle = folderHandle;
+		let curFolderHandle = serveHandle;
 		for (let i = 0, len = subfolderArr.length - 1 /* skip last */; i < len; ++i)
 		{
 			const subfolder = subfolderArr[i];

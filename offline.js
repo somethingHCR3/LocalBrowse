@@ -14,6 +14,7 @@ const FILE_LIST = [
 	"offline.js",
 	"privacy-policy.html",
 	"utils.js",
+	"zip.js",
 	"fonts/Archivo-400-latin-ext.woff2",
 	"fonts/Archivo-400-latin.woff2",
 	"fonts/Archivo-500-latin-ext.woff2",

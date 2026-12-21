@@ -1,7 +1,7 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 3;
+const SW_VERSION = 6;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
 importScripts("idb-keyval.js", "offline.js");
@@ -82,9 +82,17 @@ async function StartHost(e)
 	
 	// Look to see if there are any other active hosts. If this is the first, just use
 	// the name "host", otherwise add a number e.g. "host2".
+	const clientId = e.source.id;
+
+	// Drop any host names this same client left behind, so re-opening a source reuses its URL
+	for (const key of await storageKeys())
+	{
+		if (await storageGet(key) === clientId)
+			await storageDelete(key);
+	}
+
 	const hostKeys = await storageKeys();
 	const hostName = "host" + (hostKeys.length === 0 ? "" : hostKeys.length + 1);
-	const clientId = e.source.id;
 	
 	// Write the host name to storage mapped to the client ID hosting it.
 	await storageSet(hostName, clientId);
