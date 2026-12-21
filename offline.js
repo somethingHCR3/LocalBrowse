@@ -67,18 +67,28 @@ async function SaveFilesToOfflineCache()
 // Called in "fetch" event to handle offline support
 async function OfflineFetch(request)
 {
+	// Network-first: always try the live server so a deployed change lands immediately,
+	// and keep the cache for when the network is unavailable.
 	try {
-		// Use cached response if available
-		const cache = await caches.open(OFFLINE_CACHE_NAME);
-		const cachedResponse = await cache.match(request);
-		if (cachedResponse)
-			return cachedResponse;
+		const response = await fetch(request);
+
+		if (request.method === "GET" && response.ok && new URL(request.url).origin === location.origin)
+		{
+			const cache = await caches.open(OFFLINE_CACHE_NAME);
+			// Key on the URL: navigation requests can't be passed to cache.put directly
+			cache.put(request.url, response.clone()).catch(() => {});
+		}
+
+		return response;
 	}
 	catch (err)
 	{
-		console.error(`[SW] Error handling offline fetch for ${request.url}: `, err);
-	}
+		const cachedResponse = await caches.match(request, { ignoreSearch: true });
 
-	// If no cache response or an error occurred, fall back to dispatching to network
-	return fetch(request);
+		if (cachedResponse)
+			return cachedResponse;
+
+		console.error(`[SW] Offline and not cached: ${request.url}`, err);
+		throw err;
+	}
 }

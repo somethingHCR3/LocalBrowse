@@ -63,7 +63,6 @@
 					</svg>
 					Choose folder
 				</button>
-				<button id="uselastfolder" class="btn secondary" hidden></button>
 				<input type="file" webkitdirectory id="inputfolder" class="file-input" hidden>
 			</div>
 
@@ -101,6 +100,19 @@
 			</div>
 		</div>
 
+		<div class="startbar" id="startbar" hidden>
+			<p class="startbar-note"><strong id="startname"></strong> is ready. Set the options above, then start serving it.</p>
+			<button class="btn primary" id="startbutton" type="button">Start hosting</button>
+		</div>
+
+		<div class="recent" id="recent" hidden>
+			<div class="recent-head">
+				<span class="label">Recently browsed</span>
+				<button class="recent-clear" id="recentclear" type="button">Clear</button>
+			</div>
+			<ul class="recent-list" id="recentlist"></ul>
+		</div>
+
 		<p class="load-status" id="loadstatus" hidden></p>
 		<p class="form-error" id="sourceerror" hidden></p>
 
@@ -109,9 +121,18 @@
 				<span class="status-pill">Hosting</span>
 				<span class="panel-meta">Local address</span>
 			</div>
-			<h2 class="hostinfo-title">Files in folder '<span id="foldername"></span>' are now hosted at</h2>
+			<h2 class="hostinfo-title">Files from '<span id="foldername"></span>' are now hosted at</h2>
 			<a href="" id="hostlink" target="_blank" rel="noopener"></a>
-			<p class="hint">The link only works locally as long as this page is left open.</p>
+			<div class="hostinfo-actions">
+				<button class="btn primary" id="previewstart" type="button">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>
+						<circle cx="12" cy="12" r="3"/>
+					</svg>
+					Preview
+				</button>
+				<p class="hint">Preview opens the page in a frame with a path bar. The link only works locally as long as this page is left open.</p>
+			</div>
 		</div>
 
 		<details class="advanced">
@@ -124,7 +145,7 @@
 				<p>Web development files must be served via the HTTP protocol for most modern web platform features to work. Features like fetch and JavaScript Modules don't work when loaded from disk (on the <em>file:</em> protocol). In some environments running a HTTP server may be difficult or inconvenient, for example if you're on a system with limited permissions. Alternatively it's another quick way to test some web development files.</p>
 
 				<h3>How does it work?</h3>
-				<p>Click the big button above and choose a folder, or switch to <em>ZIP file</em> and pick an archive. Once chosen and any permission prompt approved, a link will appear. Click the link and it will open a new tab and load index.html if a file with that name exists, otherwise it will show the contents of the folder for browsing. This is particularly useful with HTML files, which are also able to load all sub-resources like they can on a normal web server, but this does not actually involve a HTTP server (it works using Service Workers). Note the provided link will only work so long as this page remains open &mdash; as soon as you close the page the link will stop working.</p>
+				<p>Click the big button above and choose a folder, or switch to <em>ZIP file</em> and pick an archive. Set any memory options, then press <em>Start hosting</em> and a link will appear. Click the link and it will open a new tab and load index.html if a file with that name exists, otherwise it will show the contents of the folder for browsing. This is particularly useful with HTML files, which are also able to load all sub-resources like they can on a normal web server, but this does not actually involve a HTTP server (it works using Service Workers). Note the provided link will only work so long as this page remains open &mdash; as soon as you close the page the link will stop working.</p>
 
 				<p>You can also open this tab multiple times and host different folders simultaneously. Additional tabs will host at a different URL for accessing different folders. This page also works offline and is installable in supported browsers.</p>
 
@@ -176,6 +197,18 @@
 	<span class="dot">•</span>
 	<span>MIT</span>
 </footer>
+
+<div class="preview" id="preview" hidden>
+	<div class="preview-bar">
+		<span class="preview-badge">Preview</span>
+		<input class="preview-path" id="previewpath" value="/" spellcheck="false" autocomplete="off" aria-label="Path in the previewed site">
+		<div class="preview-actions">
+			<a class="btn" id="previewopen" href="" target="_blank" rel="noopener">Open in new tab</a>
+			<button class="btn primary" id="previewclose" type="button">Close</button>
+		</div>
+	</div>
+	<iframe id="previewframe" title="Preview of the hosted files"></iframe>
+</div>
 
 <script src="idb-keyval.js" defer></script>
 <script src="index.js" type="module"></script>

@@ -14,9 +14,19 @@ Web development files must be served over the HTTP protocol for most modern web 
 
 ## How does it work?
 
-Choose **Folder** and pick a directory, or choose **ZIP file** and pick an archive. Once chosen and any permission prompt approved, a link appears. Click the link and it opens a new tab, loading `index.html` if a file with that name exists, otherwise showing a directory listing. HTML files can load all their sub-resources like they would on a normal web server, even though no HTTP server is involved.
+Choose **Folder** and pick a directory, or choose **ZIP file** and pick an archive. Nothing is served yet: set the memory options first, then press **Start hosting**. The address then appears, together with **Preview** and **Open in new tab**. Opening the address in a new tab loads `index.html` if a file with that name exists, otherwise it shows a directory listing. HTML files can load all their sub-resources like they would on a normal web server, even though no HTTP server is involved.
 
 The link only works so long as this page remains open — close the page and the link stops working. You can open the page in multiple tabs to host different sources simultaneously; each tab gets its own URL. The page also works offline and is installable in supported browsers.
+
+## Recently browsed
+
+The last five folders and zips you opened are listed under **Recently browsed**, newest first. Click an entry to serve it again; **Clear** empties the list. Folder entries ask for read permission again, because browsers require a user gesture. Entries are kept in IndexedDB, so they survive a reload — a zip is re-read from the copy stored there, a folder from disk.
+
+Folders picked through the `webkitdirectory` fallback (browsers without the File System Access API) are not listed, since that handle can't be stored.
+
+## Preview
+
+**Preview** opens the served site in a full-page frame with a slim bar on top: a path box showing the current location relative to the host root (for example `/blog/post.html`), a button to open the same page in a new tab, and **Close** (or press Esc) to go back. Type another path into the box and press Enter to jump there.
 
 ## Memory options
 
@@ -31,6 +41,7 @@ Anything held in RAM loads pages faster, at the cost of memory and a short setup
 
 - The files are served from a subfolder. Serving from the origin root is not supported, as it complicates loading this page and supporting multiple hosts.
 - The hosted files cannot register their own service worker. The browser enforces that the SW script is loaded from the network, where it will return 404.
+- The service worker is network-first: it always tries the live server and falls back to its cache when offline, so a deployed change appears on the next reload.
 - Zip support needs `DecompressionStream` (Chrome 103+, Firefox 113+, Safari 16.4+) and handles stored and deflated entries, including zip64. Encrypted archives are not supported.
 
 The vast majority of web APIs will work, which covers most client-side web content such as HTML5 games and static websites.

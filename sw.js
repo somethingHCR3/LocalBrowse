@@ -1,7 +1,7 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 6;
+const SW_VERSION = 10;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
 importScripts("idb-keyval.js", "offline.js");

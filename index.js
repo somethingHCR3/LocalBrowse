@@ -33,6 +33,10 @@ function SelectSource(kind)
 	tabZipButton.setAttribute("aria-selected", String(isZip));
 	sourceFolderElem.hidden = isZip;
 	sourceZipElem.hidden = !isZip;
+
+	// Switching tabs drops any source that was staged but not started
+	if (pendingSource && pendingSource.kind !== kind)
+		ClearPendingSource();
 }
 
 function ShowLoadStatus(text)
@@ -154,12 +158,41 @@ async function PrepareSource()
 	}
 }
 
+const startBarElem = document.getElementById("startbar");
+const startNameElem = document.getElementById("startname");
+
+// A chosen source waits here until the user has set the memory options and pressed start
+let pendingSource = null;
+
+function SetPendingSource(newSource)
+{
+	pendingSource = newSource;
+	startNameElem.textContent = newSource.name;
+	startBarElem.hidden = false;
+	startBarElem.scrollIntoView({ block: "nearest" });
+	ShowSourceError("");
+}
+
+function ClearPendingSource()
+{
+	pendingSource = null;
+	startBarElem.hidden = true;
+}
+
+document.getElementById("startbutton").addEventListener("click", () =>
+{
+	if (pendingSource)
+		UseSource(pendingSource);
+});
+
 async function UseSource(newSource)
 {
 	source = newSource;
 
 	try {
 		await PrepareSource();
+		ClearPendingSource();
+		await AddRecent(newSource.kind, newSource.name, newSource.handle);
 	}
 	catch (err)
 	{
@@ -218,41 +251,12 @@ if (window.showDirectoryPicker)
 		if (!folderHandle)
 			return;
 
-		await UseSource({
+		SetPendingSource({
 			kind: "folder",
 			handle: folderHandle,
 			name: folderHandle.name
 		});
-
-		// Write this folder handle to storage so it can be re-used next time
-		await Utils.storageSet("folder", folderHandle);
 	});
-
-	// Check if a folder handle is in storage. If so show a button to re-use it,
-	// since it will require a gesture to request permission to read from it.
-	const savedFolderHandle = await Utils.storageGet("folder");
-	if (savedFolderHandle)
-	{
-		const useLastFolderButton = document.getElementById("uselastfolder");
-		useLastFolderButton.textContent = `Use last folder (${savedFolderHandle.name})`;
-		useLastFolderButton.removeAttribute("hidden");
-		useLastFolderButton.addEventListener("click", async () =>
-		{
-			const permission = await savedFolderHandle.requestPermission({
-				mode: "read"
-			});
-
-			if (permission === "granted")
-			{
-				useLastFolderButton.setAttribute("hidden", "");
-				await UseSource({
-					kind: "folder",
-					handle: savedFolderHandle,
-					name: savedFolderHandle.name
-				});
-			}
-		});
-	}
 }
 else
 {
@@ -282,7 +286,7 @@ else
 			fakeFolder.AddFile(pathStr, file);
 		}
 
-		await UseSource({
+		SetPendingSource({
 			kind: "folder",
 			handle: fakeFolder,
 			name
@@ -308,7 +312,7 @@ inputZipElem.addEventListener("change", () =>
 	if (!file)
 		return;
 
-	UseSource({
+	SetPendingSource({
 		kind: "zip",
 		handle: file,
 		name: file.name.replace(/\.zip$/i, "")
@@ -360,6 +364,187 @@ function OnHostStarted(data)
 
 	document.title = `Serving '${folderName}' — LocalBrowse`;
 }
+
+// Recently browsed sources, so a click can re-open the last few folders and zips.
+// Folder handles need permission re-granted from a user gesture, hence the button.
+const RECENT_LIMIT = 5;
+const recentElem = document.getElementById("recent");
+const recentListElem = document.getElementById("recentlist");
+
+let recentEntries = [];
+
+async function LoadRecent()
+{
+	try {
+		const stored = await Utils.storageGet("recent");
+		recentEntries = Array.isArray(stored) ? stored.slice(0, RECENT_LIMIT) : [];
+	}
+	catch (err)
+	{
+		console.warn("Unable to read the recently browsed list: ", err);
+	}
+
+	RenderRecent();
+}
+
+function RenderRecent()
+{
+	recentElem.hidden = recentEntries.length === 0;
+	recentListElem.replaceChildren();
+
+	for (const entry of recentEntries)
+	{
+		const kindElem = document.createElement("span");
+		kindElem.className = "recent-kind";
+		kindElem.textContent = entry.kind === "zip" ? "ZIP" : "DIR";
+
+		const nameElem = document.createElement("span");
+		nameElem.className = "recent-name";
+		nameElem.textContent = entry.name;
+
+		const button = document.createElement("button");
+		button.type = "button";
+		button.title = `Serve '${entry.name}' again`;
+		button.append(kindElem, nameElem);
+		button.addEventListener("click", () => OpenRecent(entry));
+
+		const item = document.createElement("li");
+		item.className = "recent-item";
+		item.append(button);
+
+		recentListElem.append(item);
+	}
+}
+
+// The webkitdirectory fallback produces a plain object that can't be stored
+function CanRememberSource(kind, handle)
+{
+	if (kind === "folder")
+		return typeof handle.isSameEntry === "function";
+
+	return handle instanceof Blob;
+}
+
+async function AddRecent(kind, name, handle)
+{
+	if (!CanRememberSource(kind, handle))
+		return;
+
+	recentEntries = [
+		{ kind, name, handle },
+		...recentEntries.filter(entry => entry.kind !== kind || entry.name !== name)
+	].slice(0, RECENT_LIMIT);
+
+	RenderRecent();
+
+	try {
+		await Utils.storageSet("recent", recentEntries);
+	}
+	catch (err)
+	{
+		console.warn("Unable to save the recently browsed list: ", err);
+	}
+}
+
+async function OpenRecent(entry)
+{
+	if (entry.kind === "folder" && entry.handle.requestPermission)
+	{
+		const permission = await entry.handle.requestPermission({ mode: "read" });
+
+		if (permission !== "granted")
+		{
+			ShowSourceError(`Permission to read '${entry.name}' was denied.`);
+			return;
+		}
+	}
+
+	SelectSource(entry.kind);
+	SetPendingSource({ kind: entry.kind, handle: entry.handle, name: entry.name });
+}
+
+document.getElementById("recentclear").addEventListener("click", () =>
+{
+	recentEntries = [];
+	RenderRecent();
+	Utils.storageSet("recent", []);
+});
+
+// Full-page preview: the hosted site in an iframe, with a bar showing its path
+const previewElem = document.getElementById("preview");
+const previewFrameElem = document.getElementById("previewframe");
+const previewPathElem = document.getElementById("previewpath");
+const previewOpenElem = document.getElementById("previewopen");
+
+let previewBaseUrl = "";
+
+function UpdatePreviewPath()
+{
+	if (previewElem.hidden)
+		return;
+
+	let path = "/";
+
+	try {
+		const loc = previewFrameElem.contentWindow.location;
+		const base = new URL(previewBaseUrl);
+
+		path = loc.pathname.startsWith(base.pathname) ? "/" + loc.pathname.slice(base.pathname.length) : loc.pathname;
+		path += loc.search + loc.hash;
+	}
+	catch
+	{
+		// Cross-origin page, so the path can't be read
+	}
+
+	if (document.activeElement !== previewPathElem)
+		previewPathElem.value = path;
+}
+
+function OpenPreview()
+{
+	if (!hostName)
+		return;
+
+	previewBaseUrl = `${swScope}${hostName}/`;
+
+	const startUrl = previewBaseUrl + (hasIndexHtml ? "index.html" : "");
+	previewOpenElem.setAttribute("href", startUrl);
+	previewPathElem.value = "/";
+	previewFrameElem.src = startUrl;
+	previewElem.hidden = false;
+	document.body.classList.add("is-previewing");
+}
+
+function ClosePreview()
+{
+	previewElem.hidden = true;
+	previewFrameElem.src = "about:blank";
+	document.body.classList.remove("is-previewing");
+}
+
+previewFrameElem.addEventListener("load", UpdatePreviewPath);
+
+previewPathElem.addEventListener("keydown", e =>
+{
+	if (e.key !== "Enter" || !previewBaseUrl)
+		return;
+
+	e.preventDefault();
+
+	// Paths are always relative to the host root, so a leading / is not an origin path
+	const path = previewPathElem.value.trim().replace(/^\/+/, "");
+	previewFrameElem.src = new URL(path, previewBaseUrl).href;
+});
+
+document.getElementById("previewstart").addEventListener("click", OpenPreview);
+document.getElementById("previewclose").addEventListener("click", ClosePreview);
+
+document.addEventListener("keydown", e =>
+{
+	if (e.key === "Escape" && !previewElem.hidden)
+		ClosePreview();
+});
 
 // Message from SW to read a file for a fetch
 async function HandleFetch(e)
@@ -505,3 +690,6 @@ function EscapeHtml(str)
                   .replace(/>/g, "&gt;")
                   .replace(/"/g, "&quot;");
 }
+
+// Restore the recently browsed list once every element and helper is in scope
+LoadRecent();
