@@ -10,7 +10,7 @@ const FILE_LIST = [
 	"index.css",
 	"/",		// the root / path, alias for index.html
 	"index.html",
-	"index.js",
+	"app.js",
 	"offline.js",
 	"privacy-policy.html",
 	"utils.js",

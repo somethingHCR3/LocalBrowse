@@ -14,13 +14,15 @@ Web development files must be served over the HTTP protocol for most modern web 
 
 ## How does it work?
 
-Choose **Folder** and pick a directory, or choose **ZIP file** and pick an archive. Nothing is served yet: set the memory options first, then press **Start hosting**. The address then appears, together with **Preview** and **Open in new tab**. Opening the address in a new tab loads `index.html` if a file with that name exists, otherwise it shows a directory listing. HTML files can load all their sub-resources like they would on a normal web server, even though no HTTP server is involved.
+Choose **Folder** and pick a directory, or choose **ZIP file** and pick an archive. Nothing is served yet: set the memory options first, then press **Start hosting**. The source then appears under **Hosting** with its address, a **Preview** button and a **Stop** button. Opening the address in a new tab loads `index.html` if a file with that name exists, otherwise it shows a directory listing. HTML files can load all their sub-resources like they would on a normal web server, even though no HTTP server is involved.
 
-The link only works so long as this page remains open — close the page and the link stops working. You can open the page in multiple tabs to host different sources simultaneously; each tab gets its own URL. The page also works offline and is installable in supported browsers.
+Start another source and it is added to the same list, newest first, so one page can serve as many folders and archives as you like, each on its own address. **Stop** takes one of them down again; the rest keep serving. The list shows every host running in the browser, so a second tab of this page lists the same addresses and can stop any of them.
+
+An address only works so long as the page that serves it remains open — close that page and its addresses stop working. The page also works offline and is installable in supported browsers.
 
 ## Recently browsed
 
-The last five folders and zips you opened are listed under **Recently browsed**, newest first. Click an entry to serve it again; **Clear** empties the list. Folder entries ask for read permission again, because browsers require a user gesture. Entries are kept in IndexedDB, so they survive a reload — a zip is re-read from the copy stored there, a folder from disk.
+The last ten folders and zips you opened are listed under **Recently browsed**, newest first. Click an entry to serve it again, press the **×** beside one to remove just that entry, or **Clear** to empty the list. Folder entries ask for read permission again, because browsers require a user gesture. Entries are kept in IndexedDB, so they survive a reload — a zip is re-read from the copy stored there, a folder from disk.
 
 Folders picked through the `webkitdirectory` fallback (browsers without the File System Access API) are not listed, since that handle can't be stored.
 
@@ -59,6 +61,18 @@ python3 -m http.server 8000
 ```
 
 Then open <http://localhost:8000/>.
+
+## Development
+
+The interface is a React app. `src/` holds the sources and `app.js` is the built bundle that the page loads, so a checkout runs without a build step.
+
+```sh
+npm install
+npm run build     # rebuild app.js from src/
+npm run watch     # rebuild on change, with source maps
+```
+
+`index.html` is a shell: it loads `idb-keyval.js` for storage and `app.js` for everything else. `index.css` holds the whole theme. After rebuilding, bump `SW_VERSION` in `sw.js` so browsers pick up the new bundle.
 
 ## Design
 

@@ -1,7 +1,7 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 13;
+const SW_VERSION = 18;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
 importScripts("idb-keyval.js", "offline.js");
@@ -59,70 +59,116 @@ self.addEventListener("message", e =>
 	case "host-stop":
 		e.waitUntil(StopHost(e));
 		break;
+	case "host-list":
+		e.waitUntil(ReplyHostList(e));
+		break;
 	default:
 		console.warn(`[SW] Unknown message '${e.data.type}'`);
 		break;
 	}
 });
 
-// Client wants to start hosting
-async function StartHost(e)
+// A tab can run several hosts at once, so each host is stored under its own name with the
+// client that serves it. Hosts whose page has gone are dropped, which frees their name.
+async function ReadHosts()
 {
-	const clientId = e.source.id;
-
-	// Drop host names whose page has gone, so their names can be reused, and note which
-	// names are still taken. A name in use by another live tab must never be reused.
 	const liveIds = new Set(
 		(await self.clients.matchAll({ includeUncontrolled: true })).map(client => client.id)
 	);
-	const takenNames = new Set();
-	let ownName = null;
+	const hosts = new Map();
 
 	for (const key of await storageKeys())
 	{
-		const ownerId = await storageGet(key);
+		const record = await storageGet(key);
 
-		if (ownerId === clientId)
+		if (!record || typeof record !== "object" || !liveIds.has(record.clientId))
 		{
-			ownName = key;
+			await storageDelete(key);
 			continue;
 		}
 
-		if (liveIds.has(ownerId))
-			takenNames.add(key);
-		else
-			await storageDelete(key);
+		hosts.set(key, record);
 	}
 
-	// Keep this client's existing name so re-hosting leaves the URL alone, otherwise take
-	// the lowest free name: host, host2, host3...
-	let hostName = ownName;
+	return hosts;
+}
 
-	if (!hostName)
+// Newest first, so the page can list the most recently started host at the top.
+async function HostList()
+{
+	const hosts = await ReadHosts();
+
+	return [...hosts]
+		.map(([hostName, record]) => ({
+			hostName,
+			name: record.name || hostName,
+			hasIndexHtml: Boolean(record.hasIndexHtml),
+			startedAt: record.startedAt || 0
+		}))
+		.sort((a, b) => b.startedAt - a.startedAt);
+}
+
+async function BroadcastHosts()
+{
+	const hosts = await HostList();
+
+	for (const client of await self.clients.matchAll({ includeUncontrolled: true }))
+		client.postMessage({ type: "hosts-changed", hosts });
+}
+
+// Client wants to start hosting another source
+async function StartHost(e)
+{
+	const clientId = e.source.id;
+	const hosts = await ReadHosts();
+
+	// A restart after changing a memory option passes its name back, so the URL stays the
+	// same. Anything else takes the lowest free name: host, host2, host3...
+	let hostName = e.data.hostName;
+
+	if (!hostName || (hosts.has(hostName) && hosts.get(hostName).clientId !== clientId))
 	{
 		hostName = "host";
 
-		for (let i = 2; takenNames.has(hostName); i++)
+		for (let i = 2; hosts.has(hostName); i++)
 			hostName = "host" + i;
 	}
-	
-	// Write the host name to storage mapped to the client ID hosting it.
-	await storageSet(hostName, clientId);
-	
-	// Tell client it's now hosting.
-	e.source.postMessage({
-		type: "start-ok",
-		hostName,
-		scope: self.registration.scope
+
+	const existing = hosts.get(hostName);
+
+	await storageSet(hostName, {
+		clientId,
+		name: e.data.name || hostName,
+		hasIndexHtml: Boolean(e.data.hasIndexHtml),
+		startedAt: existing ? existing.startedAt : Date.now()
 	});
+
+	const reply = { type: "start-ok", hostName, scope: self.registration.scope };
+
+	if (e.ports.length > 0)
+		e.ports[0].postMessage(reply);
+	else
+		e.source.postMessage(reply);
+
+	await BroadcastHosts();
 }
 
-// When a host tab is closed, clean up its host name from storage. Only if it is still
-// the tab's own name, so a late message cannot free a name another tab has taken.
+// A host can be stopped from any tab, including one that did not start it.
 async function StopHost(e)
 {
-	if (await storageGet(e.data.hostName) === e.source.id)
-		await storageDelete(e.data.hostName);
+	if (!e.data.hostName)
+		return;
+
+	await storageDelete(e.data.hostName);
+	await BroadcastHosts();
+}
+
+async function ReplyHostList(e)
+{
+	const hosts = await HostList();
+
+	if (e.ports.length > 0)
+		e.ports[0].postMessage({ type: "host-list", hosts });
 }
 
 // Main fetch event
@@ -157,14 +203,18 @@ self.addEventListener("fetch", e =>
 
 async function HostFetch(hostName, url)
 {
-	// Look up client from the host name.
-	const clientId = await storageGet(hostName);
-	if (!clientId)
+	// Look up the client that serves this host name.
+	const record = await storageGet(hostName);
+	if (!record)
 		return HostNotFoundResponse(hostName);
-	
-	const client = await self.clients.get(clientId);
+
+	const client = await self.clients.get(record.clientId);
 	if (!client)
+	{
+		// The page that served this host is gone, so stop listing it
+		await storageDelete(hostName);
 		return ClientNotFoundResponse(hostName);
+	}
 	
 	// Create a MessageChannel for the client to send a reply.
 	// Wrap it in a promise so the response can be awaited.
@@ -183,6 +233,7 @@ async function HostFetch(hostName, url)
 	// Post to the client to ask it to provide this file.
 	client.postMessage({
 		type: "fetch",
+		hostName,
 		url,
 		port: messageChannel.port2
 	}, [messageChannel.port2]);

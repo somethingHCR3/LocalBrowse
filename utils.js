@@ -51,9 +51,9 @@ export async function WaitForSWReady()
 	}
 }
 
-export function PostToSW(o)
+export function PostToSW(o, transfer = [])
 {
-	navigator.serviceWorker.controller.postMessage(o);
+	navigator.serviceWorker.controller.postMessage(o, transfer);
 }
 
 const idbkvStore = IDBKeyVal.createStore("host-page", "host-store");
