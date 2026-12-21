@@ -26,7 +26,7 @@ Folders picked through the `webkitdirectory` fallback (browsers without the File
 
 ## Preview
 
-**Preview** opens the served site in a full-page frame with a slim bar on top: a path box showing the current location relative to the host root (for example `/blog/post.html`), a button to open the same page in a new tab, and **Close** (or press Esc) to go back. Type another path into the box and press Enter to jump there.
+**Preview** opens the served site in a full-page frame with a slim bar on top: back and forward buttons for moving around the pages you have visited, a path box showing the current location relative to the host root (for example `/blog/post.html`), a button to open the same page in a new tab, and **Close** (or press Esc) to leave the preview. Type another path into the box and press Enter to jump there.
 
 ## Memory options
 

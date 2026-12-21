@@ -475,8 +475,12 @@ const previewElem = document.getElementById("preview");
 const previewFrameElem = document.getElementById("previewframe");
 const previewPathElem = document.getElementById("previewpath");
 const previewOpenElem = document.getElementById("previewopen");
+const previewBackElem = document.getElementById("previewback");
+const previewForwardElem = document.getElementById("previewforward");
 
 let previewBaseUrl = "";
+let previewHistory = [];
+let previewHistoryIndex = -1;
 
 function UpdatePreviewPath()
 {
@@ -501,6 +505,55 @@ function UpdatePreviewPath()
 		previewPathElem.value = path;
 }
 
+// The frame keeps its own list of visited pages: same-origin navigations are recorded on
+// load, and back/forward re-load an entry. Native iframe history is not used because the
+// frame starts on about:blank, which would otherwise count as a page to go back to.
+function UpdatePreviewNav()
+{
+	previewBackElem.disabled = previewHistoryIndex <= 0;
+	previewForwardElem.disabled = previewHistoryIndex >= previewHistory.length - 1;
+}
+
+function TrackPreviewEntry()
+{
+	let url = "";
+
+	try {
+		const href = previewFrameElem.contentWindow.location.href;
+		url = href === "about:blank" ? "" : href;
+	}
+	catch
+	{
+		// Cross-origin page, so it can't be tracked
+	}
+
+	// Anything other than the current entry is a new step, e.g. a link clicked in the frame
+	if (url && url !== previewHistory[previewHistoryIndex])
+	{
+		previewHistory.length = previewHistoryIndex + 1;
+		previewHistory.push(url);
+		previewHistoryIndex = previewHistory.length - 1;
+	}
+}
+
+function PreviewGoBack()
+{
+	if (previewHistoryIndex <= 0)
+		return;
+
+	previewHistoryIndex--;
+	previewFrameElem.src = previewHistory[previewHistoryIndex];
+}
+
+function PreviewGoForward()
+{
+	if (previewHistoryIndex >= previewHistory.length - 1)
+		return;
+
+	previewHistoryIndex++;
+	previewFrameElem.src = previewHistory[previewHistoryIndex];
+}
+
 function OpenPreview()
 {
 	if (!hostName)
@@ -511,8 +564,11 @@ function OpenPreview()
 	const startUrl = previewBaseUrl + (hasIndexHtml ? "index.html" : "");
 	previewOpenElem.setAttribute("href", startUrl);
 	previewPathElem.value = "/";
+	previewHistory = [];
+	previewHistoryIndex = -1;
 	previewFrameElem.src = startUrl;
 	previewElem.hidden = false;
+	UpdatePreviewNav();
 	document.body.classList.add("is-previewing");
 }
 
@@ -523,7 +579,15 @@ function ClosePreview()
 	document.body.classList.remove("is-previewing");
 }
 
-previewFrameElem.addEventListener("load", UpdatePreviewPath);
+previewFrameElem.addEventListener("load", () =>
+{
+	UpdatePreviewPath();
+	TrackPreviewEntry();
+	UpdatePreviewNav();
+});
+
+previewBackElem.addEventListener("click", PreviewGoBack);
+previewForwardElem.addEventListener("click", PreviewGoForward);
 
 previewPathElem.addEventListener("keydown", e =>
 {

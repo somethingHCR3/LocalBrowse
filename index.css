@@ -1271,6 +1271,47 @@ input:focus-visible {
 	text-transform: uppercase;
 }
 
+.preview-nav {
+	flex: none;
+	display: flex;
+	gap: 4px;
+}
+
+.preview-navbtn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	background: #fffdf8;
+	color: var(--ink);
+	cursor: pointer;
+}
+
+.preview-navbtn svg {
+	width: 16px;
+	height: 16px;
+}
+
+.preview-navbtn:hover:not(:disabled) {
+	border-color: var(--ink);
+	background: var(--paper);
+}
+
+.preview-navbtn:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.preview-navbtn:disabled {
+	color: var(--line-strong);
+	cursor: default;
+	opacity: .55;
+}
+
 .preview-path {
 	flex: 1;
 	min-width: 0;
