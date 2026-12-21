@@ -1,6 +1,6 @@
 
 // Simple offline support via Service Worker
-const OFFLINE_CACHE_NAME = "servefolder-dev-offline-4";
+const OFFLINE_CACHE_NAME = "localbrowse-offline-" + SW_VERSION;
 
 const FILE_LIST = [
 	"appmanifest.json",
@@ -8,11 +8,34 @@ const FILE_LIST = [
 	"favicon.svg",
 	"idb-keyval.js",
 	"index.css",
-	"/",				// the root / path, alias for index.html
+	"/",		// the root / path, alias for index.html
 	"index.html",
 	"index.js",
 	"offline.js",
-	"utils.js"
+	"privacy-policy.html",
+	"utils.js",
+	"fonts/Archivo-400-latin-ext.woff2",
+	"fonts/Archivo-400-latin.woff2",
+	"fonts/Archivo-500-latin-ext.woff2",
+	"fonts/Archivo-500-latin.woff2",
+	"fonts/Archivo-600-latin-ext.woff2",
+	"fonts/Archivo-600-latin.woff2",
+	"fonts/Archivo-700-latin-ext.woff2",
+	"fonts/Archivo-700-latin.woff2",
+	"fonts/IBMPlexMono-400-latin-ext.woff2",
+	"fonts/IBMPlexMono-400-latin.woff2",
+	"fonts/IBMPlexMono-500-latin-ext.woff2",
+	"fonts/IBMPlexMono-500-latin.woff2",
+	"fonts/IBMPlexMono-600-latin-ext.woff2",
+	"fonts/IBMPlexMono-600-latin.woff2",
+	"fonts/Newsreader-400-latin-ext.woff2",
+	"fonts/Newsreader-400-latin.woff2",
+	"fonts/Newsreader-500-latin-ext.woff2",
+	"fonts/Newsreader-500-latin.woff2",
+	"fonts/Newsreader-600-latin-ext.woff2",
+	"fonts/Newsreader-600-latin.woff2",
+	"fonts/Newsreader-700-latin-ext.woff2",
+	"fonts/Newsreader-700-latin.woff2",
 ];
 
 // Called in "install" event to save files for offline support

@@ -1,65 +1,140 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-	<meta charset="utf8">
-	<title>Serve folder for web development</title>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>LocalBrowse — serve a local folder in your browser</title>
+	<meta name="description" content="LocalBrowse serves a local folder of files at an http:// address inside your browser. No server, no upload, no account.">
+	<meta name="theme-color" content="#f1ebdf">
 	<link rel="icon" type="image/svg+xml" href="favicon.svg">
 	<link rel="icon" type="image/png" href="favicon.png">
 	<link rel="stylesheet" href="index.css">
 	<link rel="manifest" href="appmanifest.json">
 </head>
 <body>
-<div id="mainwrap">
 
-<h1 id="maintitle">Serve folder</h1>
-<p>Serve a local folder of files in your browser for easy testing without having to run a server.</p>
-
-<noscript><strong>This page requires JavaScript to work, but it looks like JavaScript is disabled. Please enable JavaScript and try again.</strong></noscript>
-
-<button id="pickfolder" hidden>Pick folder</button>
-<br>
-<button id="uselastfolder" hidden>Use last folder</button>
-<input type="file" webkitdirectory id="inputfolder" hidden>
-
-<div id="hostinfo">
-	<h2 id="hosttitle">Files in folder '<span id="foldername"></span>' are now hosted at:</h2>
-	<a href="" id="hostlink" target="_blank"></a>
-	<p>The link only works locally as long as this page is left open.</p>
+<div class="backdrop" aria-hidden="true">
+	<div class="orb orb-a"></div>
+	<div class="orb orb-b"></div>
+	<div class="grid-lines"></div>
 </div>
 
-<details>
-<summary>More information</summary>
-<h3>What is this?</h3>
-<p>This page lets you host a local folder with web development files, such as HTML, JavaScript and CSS, directly in your browser. It works using Service Workers: everything is served from your local system only, nothing is uploaded to a server, and your files are not shared with anybody else.</p>
+<header class="topbar">
+	<a class="brand" href="./">
+		<span class="brand-mark" aria-hidden="true">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2c.5 0 1 .2 1.4.6l1.3 1.3h7.1A2.5 2.5 0 0 1 21 9.4v7.1A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5Z"/>
+			</svg>
+		</span>
+		<span>LocalBrowse</span>
+	</a>
+	<div class="topbar-meta">
+		<span class="pill">Local only</span>
+		<span class="tagline">Your folder, on localhost</span>
+	</div>
+</header>
 
-<h3>Why is it useful?</h3>
-<p>Web development files must be served via the HTTP protocol for most modern web platform features to work. Features like fetch and JavaScript Modules don't work when loaded from disk (on the <em>file:</em> protocol). In some enviroments running a HTTP server may be difficult or inconvenient, for example if you're on a system with limited permissions. Alternatively it's another quick way to quickly test some web development files.</p>
+<main>
 
-<h3>How does it work?</h3>
-<p>Click the big button at the top and choose a folder. Once chosen and any permission prompt approved, a link will appear. Click the link and it will open a new tab and load index.html if a file with that name exists, otherwise it will show the contents of the folder for browsing. This is particularly useful with HTML files, which are also able to load all sub-resources like they can on a normal web server, but this does not actually involve a HTTP server (it works using Service Workers). Note the provided link will only work so long as this page remains open &mdash; as soon as you close the page the link will stop working.</p>
+	<section class="hero">
+		<p class="eyebrow">Local folder server</p>
+		<h1>Serve a folder.<br><em class="gradient-text">Browse it live.</em></h1>
+		<p class="lede">Pick any folder of web files and LocalBrowse gives it a real <code>http://</code> address in this browser. A Service Worker does the serving, so nothing is uploaded and nothing leaves your machine.</p>
+	</section>
 
-<p>You can also open this tab multiple times and host different folders simultaneously. Additional tabs will host at a different URL for accessing different folders. This page also works offline and is installable in supported browsers.</p>
+	<section class="panel form-panel" aria-labelledby="panel-heading">
+		<div class="panel-head">
+			<span class="label" id="panel-heading">Choose a folder to host</span>
+			<span class="panel-meta">No server · no upload</span>
+		</div>
 
-<h3>Limitations</h3>
-<p>A couple of known limitations are:</p>
-<ul>
-	<li>The files are served from a subfolder. Serving from the origin root is not supported as it complicates loading this page and supporting multiple hosts.</li>
-	<li>The hosted files cannot register their own service worker. This is because the browser enforces that the SW script is loaded from the network, where it will return 404.</li>
-</ul>
-<p>However since the vast majority of web APIs will work, this should support most client-side web content, such as HTML5 games, static websites, and so on.</p>
+		<noscript><strong>This page requires JavaScript to work, but it looks like JavaScript is disabled. Please enable JavaScript and try again.</strong></noscript>
 
-<h3>Is my data kept private?</h3>
-<p>Yes. Your chosen files will not leave your computer. The files will not be accessible by anyone else, the provided link only works for you, and nothing is transmitted over a network while loading it. See the <a href="privacy-policy.html">privacy policy</a> for more information.</p>
+		<div class="panel-actions">
+			<button id="pickfolder" class="btn primary big" hidden>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2c.5 0 1 .2 1.4.6l1.3 1.3h7.1A2.5 2.5 0 0 1 21 9.4v7.1A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5Z"/>
+				</svg>
+				Choose folder
+			</button>
+			<button id="uselastfolder" class="btn secondary" hidden></button>
+			<input type="file" webkitdirectory id="inputfolder" class="file-input" hidden>
+		</div>
 
-<h3>Who made this?</h3>
-<p>Hi, I'm <a href="https://twitter.com/ashleygullen">@AshleyGullen</a>, founder of Scirra and lead developer on <a href="https://www.construct.net/">Construct</a>.</p>
+		<p class="hint">Your browser may ask for permission to read the folder. The files stay on this device — the address below only resolves while this tab is open.</p>
 
-<p><em>v1.2 &mdash; last updated August 21st 2024 &mdash; <a href="https://github.com/AshleyScirra/servefolder.dev">View code on GitHub</a></em></p>
-</details>
+		<div id="hostinfo">
+			<div class="hostinfo-head">
+				<span class="status-pill">Hosting</span>
+				<span class="panel-meta">Local address</span>
+			</div>
+			<h2 class="hostinfo-title">Files in folder '<span id="foldername"></span>' are now hosted at</h2>
+			<a href="" id="hostlink" target="_blank" rel="noopener"></a>
+			<p class="hint">The link only works locally as long as this page is left open.</p>
+		</div>
+
+		<details class="advanced">
+			<summary>How it works</summary>
+			<div class="advanced-body doc">
+				<h3>What is this?</h3>
+				<p>This page lets you host a local folder with web development files, such as HTML, JavaScript and CSS, directly in your browser. It works using Service Workers: everything is served from your local system only, nothing is uploaded to a server, and your files are not shared with anybody else.</p>
+
+				<h3>Why is it useful?</h3>
+				<p>Web development files must be served via the HTTP protocol for most modern web platform features to work. Features like fetch and JavaScript Modules don't work when loaded from disk (on the <em>file:</em> protocol). In some environments running a HTTP server may be difficult or inconvenient, for example if you're on a system with limited permissions. Alternatively it's another quick way to test some web development files.</p>
+
+				<h3>How does it work?</h3>
+				<p>Click the big button above and choose a folder. Once chosen and any permission prompt approved, a link will appear. Click the link and it will open a new tab and load index.html if a file with that name exists, otherwise it will show the contents of the folder for browsing. This is particularly useful with HTML files, which are also able to load all sub-resources like they can on a normal web server, but this does not actually involve a HTTP server (it works using Service Workers). Note the provided link will only work so long as this page remains open &mdash; as soon as you close the page the link will stop working.</p>
+
+				<p>You can also open this tab multiple times and host different folders simultaneously. Additional tabs will host at a different URL for accessing different folders. This page also works offline and is installable in supported browsers.</p>
+
+				<h3>Limitations</h3>
+				<p>A couple of known limitations are:</p>
+				<ul>
+					<li>The files are served from a subfolder. Serving from the origin root is not supported as it complicates loading this page and supporting multiple hosts.</li>
+					<li>The hosted files cannot register their own service worker. This is because the browser enforces that the SW script is loaded from the network, where it will return 404.</li>
+				</ul>
+				<p>However since the vast majority of web APIs will work, this should support most client-side web content, such as HTML5 games, static websites, and so on.</p>
+
+				<h3>Is my data kept private?</h3>
+				<p>Yes. Your chosen files will not leave your computer. The files will not be accessible by anyone else, the provided link only works for you, and nothing is transmitted over a network while loading it. See the <a href="privacy-policy.html">privacy policy</a> for more information.</p>
+			</div>
+		</details>
+	</section>
+
+	<section class="features" aria-label="How LocalBrowse helps">
+		<article>
+			<span class="feature-num">01</span>
+			<h3>Serves what you pick</h3>
+			<p>HTML, scripts, styles, images and fonts — one folder, served as a website.</p>
+		</article>
+		<article>
+			<span class="feature-num">02</span>
+			<h3>Real http:// address</h3>
+			<p>Modules, fetch and workers behave like they would on a live web server.</p>
+		</article>
+		<article>
+			<span class="feature-num">03</span>
+			<h3>Nothing uploaded</h3>
+			<p>Files are read from disk by this tab. Close it and the address stops working.</p>
+		</article>
+	</section>
+
+</main>
+
+<footer>
+	<span>LocalBrowse</span>
+	<span class="dot">•</span>
+	<span>Nothing leaves your device</span>
+	<span class="dot">•</span>
+	<a href="privacy-policy.html">Privacy</a>
+	<span class="dot">•</span>
+	<a href="https://github.com/AshleyScirra/servefolder.dev">Based on servefolder.dev</a>
+	<span class="dot">•</span>
+	<span>MIT</span>
+</footer>
 
 <script src="idb-keyval.js" defer></script>
 <script src="index.js" type="module"></script>
-</div>
 
 </body>
 </html>
