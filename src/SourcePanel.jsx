@@ -154,10 +154,16 @@ export default function SourcePanel({ hosts, onPreview })
                         SetPendingSource({ kind: "folder", handle, name: handle.name });
         }
 
+        // Reset on click, before the picker opens: the input then still shows the file that was
+        // chosen, and picking that same file again fires a change event.
+        function ClearFileInput(e)
+        {
+                e.currentTarget.value = "";
+        }
+
         function OnFolderFiles(e)
         {
                 const source = FolderFromFileList([...e.target.files]);
-                e.target.value = "";
 
                 if (source)
                         SetPendingSource(source);
@@ -166,9 +172,6 @@ export default function SourcePanel({ hosts, onPreview })
         function OnZipFile(e)
         {
                 const file = e.target.files[0];
-
-                // Clear the input so choosing the same archive again still fires a change event
-                e.target.value = "";
 
                 if (file)
                         SetPendingSource({ kind: "zip", handle: file, name: file.name.replace(/\.zip$/i, "") });
@@ -222,7 +225,7 @@ export default function SourcePanel({ hosts, onPreview })
                                                         Choose folder
                                                 </button>
                                         ) : null}
-                                        <input type="file" webkitdirectory="" id="inputfolder" className="file-input" hidden={canPickFolder} onChange={OnFolderFiles} />
+                                        <input type="file" webkitdirectory="" id="inputfolder" className="file-input" hidden={canPickFolder} onClick={ClearFileInput} onChange={OnFolderFiles} />
                                 </div>
 
                                 <p className="hint">Your browser may ask for permission to read the folder. The files stay on this device — the address below only resolves while this tab is open.</p>
@@ -238,7 +241,7 @@ export default function SourcePanel({ hosts, onPreview })
 
                         <div id="source-zip" hidden={tab !== "zip"}>
                                 <label className="label" htmlFor="inputzip">Archive to serve</label>
-                                <input type="file" id="inputzip" className="file-input" accept=".zip,application/zip,application/x-zip-compressed" onChange={OnZipFile} />
+                                <input type="file" id="inputzip" className="file-input" accept=".zip,application/zip,application/x-zip-compressed" onClick={ClearFileInput} onChange={OnZipFile} />
                                 <p className="hint">Nested folders are browsable. By default only the files a page asks for are read and decompressed.</p>
 
                                 <div className="check-stack">
