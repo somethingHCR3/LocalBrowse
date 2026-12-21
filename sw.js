@@ -1,7 +1,7 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 10;
+const SW_VERSION = 12;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
 importScripts("idb-keyval.js", "offline.js");
@@ -26,11 +26,6 @@ function storageDelete(key)
 function storageKeys()
 {
 	return IDBKeyVal.keys(idbkvStore);
-}
-
-function storageClear()
-{
-	return IDBKeyVal.clear(idbkvStore);
 }
 
 // Install & activate
@@ -73,26 +68,43 @@ self.addEventListener("message", e =>
 // Client wants to start hosting
 async function StartHost(e)
 {
-	// If there is only 1 client, clear the SW storage, as a simple garbage collection
-	// mechanism so we don't risk clogging up storage with dead hosts
-	const allClients = await self.clients.matchAll();
-	
-	if (allClients.length <= 1)
-		await storageClear();
-	
-	// Look to see if there are any other active hosts. If this is the first, just use
-	// the name "host", otherwise add a number e.g. "host2".
 	const clientId = e.source.id;
 
-	// Drop any host names this same client left behind, so re-opening a source reuses its URL
+	// Drop host names whose page has gone, so their names can be reused, and note which
+	// names are still taken. A name in use by another live tab must never be reused.
+	const liveIds = new Set(
+		(await self.clients.matchAll({ includeUncontrolled: true })).map(client => client.id)
+	);
+	const takenNames = new Set();
+	let ownName = null;
+
 	for (const key of await storageKeys())
 	{
-		if (await storageGet(key) === clientId)
+		const ownerId = await storageGet(key);
+
+		if (ownerId === clientId)
+		{
+			ownName = key;
+			continue;
+		}
+
+		if (liveIds.has(ownerId))
+			takenNames.add(key);
+		else
 			await storageDelete(key);
 	}
 
-	const hostKeys = await storageKeys();
-	const hostName = "host" + (hostKeys.length === 0 ? "" : hostKeys.length + 1);
+	// Keep this client's existing name so re-hosting leaves the URL alone, otherwise take
+	// the lowest free name: host, host2, host3...
+	let hostName = ownName;
+
+	if (!hostName)
+	{
+		hostName = "host";
+
+		for (let i = 2; takenNames.has(hostName); i++)
+			hostName = "host" + i;
+	}
 	
 	// Write the host name to storage mapped to the client ID hosting it.
 	await storageSet(hostName, clientId);
@@ -105,10 +117,12 @@ async function StartHost(e)
 	});
 }
 
-// When a host tab is closed, clean up its host name from storage.
+// When a host tab is closed, clean up its host name from storage. Only if it is still
+// the tab's own name, so a late message cannot free a name another tab has taken.
 async function StopHost(e)
 {
-	await storageDelete(e.data.hostName);
+	if (await storageGet(e.data.hostName) === e.source.id)
+		await storageDelete(e.data.hostName);
 }
 
 // Main fetch event
