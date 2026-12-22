@@ -1214,6 +1214,7 @@ input:focus-visible {
 	display: flex;
 	align-items: stretch;
 	gap: 6px;
+	min-width: 0;
 }
 
 .recent-open {
@@ -1222,6 +1223,7 @@ input:focus-visible {
 	gap: 11px;
 	flex: 1;
 	min-width: 0;
+	overflow: hidden;
 	padding: 10px 12px;
 	border: 1px solid var(--line);
 	border-radius: 2px;
@@ -1283,10 +1285,29 @@ input:focus-visible {
 .recent-name {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	overflow-x: auto;
+	overflow-y: hidden;
 	white-space: nowrap;
 	font-size: 13.5px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--line-strong) transparent;
+}
+
+.recent-name::-webkit-scrollbar {
+	height: 3px;
+}
+
+.recent-name::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.recent-name::-webkit-scrollbar-thumb {
+	background: var(--line-strong);
+	border-radius: 2px;
+}
+
+.recent-name::-webkit-scrollbar-thumb:hover {
+	background: var(--accent);
 }
 
 /* ---------- Full-page preview ---------- */
