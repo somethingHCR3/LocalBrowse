@@ -1,10 +1,12 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 20;
+const SW_VERSION = 24;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
-importScripts("idb-keyval.js", "offline.js");
+// The version in the URL keeps a new worker from running a stale copy of offline.js out of
+// the browser's HTTP cache
+importScripts("idb-keyval.js", "offline.js?v=" + SW_VERSION);
 
 const idbkvStore = IDBKeyVal.createStore("service-worker-db", "service-worker-store");
 
@@ -45,8 +47,12 @@ self.addEventListener("activate", event =>
 {
 	console.log("[SW] activate");
 	
-	// On activation, claim all clients so we can start serving files on first run
-	event.waitUntil(clients.claim());
+	// Claim all clients so files can be served on first run, and drop the previous version's
+	// offline cache now that this one holds every file
+	event.waitUntil(Promise.all([
+		clients.claim(),
+		DropOldOfflineCaches()
+	]));
 });
 
 // Listen for messages from clients
