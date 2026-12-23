@@ -1,7 +1,7 @@
 
 // Bump this when shipped assets change: a new script makes the browser install a new
 // service worker, which re-fills the offline cache (see offline.js).
-const SW_VERSION = 24;
+const SW_VERSION = 27;
 
 // Storage methods using idb-keyval, and basic offline support in offline.js
 // The version in the URL keeps a new worker from running a stale copy of offline.js out of
@@ -67,6 +67,9 @@ self.addEventListener("message", e =>
 		break;
 	case "host-list":
 		e.waitUntil(ReplyHostList(e));
+		break;
+	case "offline-status":
+		e.waitUntil(ReplyOfflineStatus(e));
 		break;
 	default:
 		console.warn(`[SW] Unknown message '${e.data.type}'`);
@@ -195,7 +198,7 @@ self.addEventListener("fetch", e =>
 	if (!scopeUrlMatch)
 	{
 		// Not part of a host URL. Try respond using offline cache if possible.
-		e.respondWith(OfflineFetch(e.request));
+		e.respondWith(OfflineFetch(e));
 		return;
 	}
 	

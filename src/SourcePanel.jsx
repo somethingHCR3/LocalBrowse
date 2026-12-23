@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderFromFileList, ForgetHost, PrepareSource, SetServeHandle } from "./serve.js";
-import { HostUrl, StartHost, StopHost } from "./sw-client.js";
+import { GetOfflineStatus, HostUrl, StartHost, StopHost } from "./sw-client.js";
 import { useRecents } from "./recents.js";
 
 function FolderIcon()
@@ -22,6 +22,18 @@ function EyeIcon()
         );
 }
 
+// What the offline copy line says: the point is whether the page will open without a network
+function OfflineCopyText({ stored, total })
+{
+        if (stored >= total)
+                return `All ${total} files are stored, so this page opens without a network.`;
+
+        if (stored === 0)
+                return "Nothing is stored yet. Load this page once while online and it will keep working offline.";
+
+        return `Only ${stored} of ${total} files are stored. Load this page while online to put the rest back.`;
+}
+
 export default function SourcePanel({ hosts, onPreview })
 {
         const [tab, setTab] = useState("folder");
@@ -31,10 +43,23 @@ export default function SourcePanel({ hosts, onPreview })
         const [error, setError] = useState("");
         const [busy, setBusy] = useState(false);
         const [canPickFolder] = useState(() => Boolean(window.showDirectoryPicker));
+        const [offlineCopy, setOfflineCopy] = useState(null);            // { stored, total } from the service worker
 
         const startBarRef = useRef(null);
         const lastHostRef = useRef(null);               // { hostName, source } most recent start here
         const { entries, Add: AddRecent, Remove: RemoveRecent, Clear: ClearRecents } = useRecents();
+
+        // The stored copy is what keeps this page working without a network, so show its state
+        useEffect(() =>
+        {
+                let alive = true;
+
+                GetOfflineStatus()
+                        .then(status => { if (alive) setOfflineCopy(status); })
+                        .catch(() => {});
+
+                return () => { alive = false; };
+        }, []);
 
         function SetPendingSource(next)
         {
@@ -332,6 +357,8 @@ export default function SourcePanel({ hosts, onPreview })
                                         <p>Click the big button above and choose a folder, or switch to <em>ZIP file</em> and pick an archive. Set any memory options, then press <em>Start hosting</em> and an address will appear. Click the address and it will open a new tab and load index.html if a file with that name exists, otherwise it will show the contents of the folder for browsing. This is particularly useful with HTML files, which are also able to load all sub-resources like they can on a normal web server, but this does not actually involve a HTTP server (it works using Service Workers). Note the provided address will only work so long as this page remains open — as soon as you close the page it will stop working.</p>
 
                                         <p>Each source you start gets its own address, so you can serve several folders and archives at the same time, all listed above with their own <em>Preview</em> and <em>Stop</em> buttons. This page also works offline and is installable in supported browsers.</p>
+
+                                        {offlineCopy ? <p className="hint">{OfflineCopyText(offlineCopy)}</p> : null}
 
                                         <h3>Folder or zip, and what about RAM?</h3>
                                         <p>A folder is read from disk as pages request files. A zip works the same way: only its index is read up front, and each file is decompressed when it is asked for. For zips there are two extra memory options — <em>Copy zip into RAM</em> keeps the raw archive in memory so no further disk reads happen, and <em>Also unzip into RAM</em> additionally decompresses every file up front. Folders get the equivalent single option, which copies the whole folder into memory. Every option trades memory and a short setup pause for faster page loads, so leave them off for very large sources.</p>

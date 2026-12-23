@@ -60,3 +60,20 @@ export async function ListHosts()
 
         return reply;
 }
+
+// How many of this page's own files the service worker has stored for offline use
+export async function GetOfflineStatus()
+{
+        await Utils.WaitForSWReady();
+
+        const { port1, port2 } = new MessageChannel();
+
+        const reply = new Promise(resolve =>
+        {
+                port1.onmessage = e => { resolve({ stored: e.data.stored, total: e.data.total }); port1.close(); };
+        });
+
+        Utils.PostToSW({ type: "offline-status" }, [port2]);
+
+        return reply;
+}

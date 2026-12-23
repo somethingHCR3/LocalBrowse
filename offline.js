@@ -2,6 +2,7 @@
 // Simple offline support via Service Worker
 const OFFLINE_CACHE_PREFIX = "localbrowse-offline-";
 const OFFLINE_CACHE_NAME = OFFLINE_CACHE_PREFIX + SW_VERSION;
+const OFFLINE_BUILD_CACHE_NAME = OFFLINE_CACHE_PREFIX + "build";
 
 const FILE_LIST = [
 	"appmanifest.json",
@@ -98,10 +99,13 @@ async function IsUsableResponse(path, response)
 	return (await response.clone().blob()).size > 0;
 }
 
-// Called in "install" event to save files for offline support
+// Called in "install" event to save files for offline support.
+// The new copy is built in a scratch cache and only copied over once it is complete, so an
+// install that fails part way - a flaky network, a proxy error page - cannot damage the copy
+// that is keeping the page working offline right now.
 async function SaveFilesToOfflineCache()
 {
-	const cache = await caches.open(OFFLINE_CACHE_NAME);
+	const build = await caches.open(OFFLINE_BUILD_CACHE_NAME);
 
 	try
 	{
@@ -120,14 +124,26 @@ async function SaveFilesToOfflineCache()
 			return response;
 		}));
 
-		await Promise.all(responses.map((response, i) => cache.put(FILE_LIST[i], response)));
+		await Promise.all(responses.map((response, i) => build.put(FILE_LIST[i], response)));
+
+		// Complete, so it can replace the live copy
+		const cache = await caches.open(OFFLINE_CACHE_NAME);
+
+		for (const url of FILE_LIST)
+		{
+			const response = await build.match(url);
+
+			if (response)
+				await cache.put(url, response);
+		}
 	}
 	catch (err)
 	{
-		// Drop whatever did land: a half-filled cache would answer for files that the last
-		// good cache still has, so the previous version's cache is left to serve the page.
-		console.error("[SW] Failed to save files for use offline: ", err);
-		await caches.delete(OFFLINE_CACHE_NAME);
+		console.error("[SW] Failed to save files for use offline, keeping the stored copy: ", err);
+	}
+	finally
+	{
+		await caches.delete(OFFLINE_BUILD_CACHE_NAME);
 	}
 }
 
@@ -157,50 +173,91 @@ async function DropOldOfflineCaches()
 	}
 }
 
-// Called in "fetch" event to handle offline support
-async function OfflineFetch(request)
+// Called in "fetch" event to handle offline support.
+// Cache-first: this page has to load whether the network is healthy, slow or gone, so the
+// stored copy is served straight away and the network is only used to refresh it for next
+// time. Nothing the network does can take the page away, because the page does not wait for it.
+async function OfflineFetch(event)
 {
+	const request = event.request;
 	const path = request.method === "GET" ? ScopePath(request.url) : null;
-	const isOwnFile = path !== null && CACHED_PATHS.has(path);
 
-	// Network-first: always try the live server so a deployed change lands immediately,
-	// and keep the cache for when the network is unavailable.
+	// Anything that is not one of this page's own files is left to the network
+	if (path === null || !CACHED_PATHS.has(path))
+		return fetch(request);
+
+	const cachedResponse = await MatchCachedFile(request);
+
+	if (cachedResponse)
+	{
+		// Refresh for the next load, and put back anything the browser has trimmed
+		KeepAlive(event, RefreshFromNetwork(path, request));
+		KeepAlive(event, TopUpOfflineCache());
+
+		return cachedResponse;
+	}
+
+	// Nothing stored yet, so this load does need the network
+	const response = await RefreshFromNetwork(path, request);
+
+	return response || OfflineUnavailableResponse(path);
+}
+
+// Background work must not be able to take the response down with it
+function KeepAlive(event, promise)
+{
 	try
 	{
-		const response = await fetch(request);
-
-		// The page's own files always have a good copy in the cache, so a response that is not
-		// really that file - a proxy error page, a login page, a captive portal - is no better
-		// than being offline. Those fall through to the cache instead of reaching the page.
-		if (!isOwnFile || await IsUsableResponse(path, response))
-		{
-			if (isOwnFile)
-				RefreshCachedFile(path, response.clone());
-
-			return response;
-		}
-
-		console.warn(`[SW] Network answered '${path}' with something else, using the offline copy`);
+		event.waitUntil(promise.catch(() => {}));
 	}
 	catch (err)
 	{
-		console.warn(`[SW] Network failed for '${request.url}', using the offline copy`, err);
+		console.warn("[SW] Unable to keep background work alive: ", err);
 	}
+}
 
-	// This version's cache first, then any older one still hanging about
-	const ownCache = await caches.open(OFFLINE_CACHE_NAME);
-	const cachedResponse = await ownCache.match(request, { ignoreSearch: true })
-		|| await caches.match(request, { ignoreSearch: true });
+// The stored copy of a file, from this version's cache or, if that is missing entries, from
+// an older one: a slightly stale file is better than a page that cannot load.
+async function MatchCachedFile(request)
+{
+	const cache = await caches.open(OFFLINE_CACHE_NAME);
+	const cachedResponse = await cache.match(request, { ignoreSearch: true });
 
 	if (cachedResponse)
 		return cachedResponse;
 
-	console.error(`[SW] Offline and not cached: ${request.url}`);
-	throw new Error(`[SW] Offline and not cached: ${request.url}`);
+	return await caches.match(request, { ignoreSearch: true });
 }
 
-// Keep the cached copy in step with the deployed files, once the response is known to be
-// the file itself rather than something standing in for it.
+// Fetch a file and, if the response really is that file, store it so the next load has it
+async function RefreshFromNetwork(path, request)
+{
+	try
+	{
+		// The stored copy is only worth refreshing from the network itself: a body handed back
+		// by the browser's HTTP cache can be older than the file it is meant to replace
+		const response = await fetch(request, { cache: "no-store" });
+
+		// A proxy notice, a login page or an empty body is no use to anyone: keep what we have
+		if (!await IsUsableResponse(path, response))
+		{
+			console.warn(`[SW] Network answered '${path}' with something else, keeping the stored copy`);
+			return null;
+		}
+
+		await RefreshCachedFile(path, response.clone());
+
+		return response;
+	}
+	catch (err)
+	{
+		console.warn(`[SW] Network failed for '${request.url}'`, err);
+		return null;
+	}
+}
+
+// Keep the stored copy in step with the deployed files, once the response is known to be the
+// file itself rather than something standing in for it.
 async function RefreshCachedFile(path, response)
 {
 	try
@@ -212,4 +269,76 @@ async function RefreshCachedFile(path, response)
 	{
 		console.warn(`[SW] Unable to cache '${path}': `, err);
 	}
+}
+
+// Browsers are free to trim stored files when space runs short, so put back anything that has
+// gone missing. This is why an old install can heal itself instead of needing a new version.
+async function TopUpOfflineCache()
+{
+	try
+	{
+		const cache = await caches.open(OFFLINE_CACHE_NAME);
+		const cached = new Set((await cache.keys()).map(request => ScopePath(request.url)));
+		const missing = FILE_LIST.filter(url => !cached.has(url.split("?")[0]));
+
+		if (missing.length === 0)
+			return;
+
+		console.log(`[SW] Restoring ${missing.length} files missing from the offline cache`);
+
+		for (const url of missing)
+		{
+			const response = await fetch(url, { cache: "no-store" });
+
+			if (!await IsUsableResponse(url, response))
+			{
+				console.warn(`[SW] Unable to restore '${url}', the response is not that file`);
+				continue;
+			}
+
+			await cache.put(url, response);
+		}
+	}
+	catch (err)
+	{
+		console.warn("[SW] Unable to top up the offline cache: ", err);
+	}
+}
+
+// Answer the page when it asks how much of it is stored for offline use
+async function ReplyOfflineStatus(e)
+{
+	let stored = 0;
+
+	try
+	{
+		const cache = await caches.open(OFFLINE_CACHE_NAME);
+		const cached = new Set((await cache.keys()).map(request => ScopePath(request.url)));
+
+		stored = FILE_LIST.filter(url => cached.has(url.split("?")[0])).length;
+	}
+	catch (err)
+	{
+		console.warn("[SW] Unable to read the offline cache: ", err);
+	}
+
+	const reply = { type: "offline-status", stored, total: FILE_LIST.length };
+
+	if (e.ports.length > 0)
+		e.ports[0].postMessage(reply);
+	else
+		e.source.postMessage(reply);
+}
+
+// Shown when a file is neither stored nor fetchable
+function OfflineUnavailableResponse(path)
+{
+	const escapedPath = path.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+
+	return new Response(
+		`<h1>Not available offline</h1><p>LocalBrowse has not stored <em>${escapedPath}</em> yet, and the network is not answering. Load this page once while online and it will keep working without a connection.</p>`,
+		{
+			status: 503,
+			headers: { "Content-Type": "text/html; charset=utf-8" }
+		});
 }
