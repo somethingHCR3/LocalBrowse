@@ -1,57 +1,13 @@
 // Minimal ZIP reader. Parses the central directory and inflates entries with
 // DecompressionStream, so browsing an archive needs no third-party library.
 
+import { GuessMimeType } from "./mime.js";
+
 const EOCD_SIG = 0x06054b50;
 const ZIP64_EOCD_SIG = 0x06064b50;
 const ZIP64_LOCATOR_SIG = 0x07064b50;
 const CENTRAL_SIG = 0x02014b50;
 const LOCAL_SIG = 0x04034b50;
-
-const MIME_TYPES = {
-	html: "text/html",
-	htm: "text/html",
-	js: "text/javascript",
-	mjs: "text/javascript",
-	cjs: "text/javascript",
-	css: "text/css",
-	json: "application/json",
-	map: "application/json",
-	webmanifest: "application/manifest+json",
-	wasm: "application/wasm",
-	svg: "image/svg+xml",
-	png: "image/png",
-	jpg: "image/jpeg",
-	jpeg: "image/jpeg",
-	gif: "image/gif",
-	webp: "image/webp",
-	avif: "image/avif",
-	ico: "image/x-icon",
-	bmp: "image/bmp",
-	woff: "font/woff",
-	woff2: "font/woff2",
-	ttf: "font/ttf",
-	otf: "font/otf",
-	mp3: "audio/mpeg",
-	wav: "audio/wav",
-	ogg: "audio/ogg",
-	m4a: "audio/mp4",
-	mp4: "video/mp4",
-	webm: "video/webm",
-	txt: "text/plain",
-	md: "text/markdown",
-	csv: "text/csv",
-	xml: "application/xml",
-	pdf: "application/pdf",
-	glb: "model/gltf-binary",
-	gltf: "model/gltf+json",
-};
-
-export function GuessMimeType(fileName)
-{
-	const dot = fileName.lastIndexOf(".");
-	const ext = dot === -1 ? "" : fileName.slice(dot + 1).toLowerCase();
-	return MIME_TYPES[ext] || "application/octet-stream";
-}
 
 async function InflateRaw(bytes)
 {
@@ -262,13 +218,17 @@ export class ZipDirectory
 			if (parts[0] === "__MACOSX" || parts[parts.length - 1] === ".DS_Store")
 				continue;
 
+			// A directory entry carries no data, but including it keeps an empty
+			// folder in the archive browsable
 			let folder = root;
-			for (let i = 0; i < parts.length - 1; ++i)
-			{
-				if (!folder._folders.has(parts[i]))
-					folder._folders.set(parts[i], new ZipDirectory(parts[i]));
+			const folderParts = entry.isDirectory ? parts : parts.slice(0, -1);
 
-				folder = folder._folders.get(parts[i]);
+			for (const part of folderParts)
+			{
+				if (!folder._folders.has(part))
+					folder._folders.set(part, new ZipDirectory(part));
+
+				folder = folder._folders.get(part);
 			}
 
 			if (entry.isDirectory)

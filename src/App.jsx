@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as Utils from "../utils.js";
 import SourcePanel from "./SourcePanel.jsx";
 import PreviewOverlay from "./PreviewOverlay.jsx";
-import { HandleFetch, OwnedHosts } from "./serve.js";
+import { HandleFetch, OwnedHosts, RetainHosts } from "./serve.js";
 import { ListHosts } from "./sw-client.js";
 
 const BASE_TITLE = "LocalBrowse — serve a local folder in your browser";
@@ -22,6 +22,14 @@ export default function App()
 
                 let live = true;
 
+                // Every tab shows the same host list, so a host stopped elsewhere also has its
+                // handle dropped here instead of lingering in this page
+                const ShowHosts = list =>
+                {
+                        setHosts(list);
+                        RetainHosts(list.map(host => host.hostName));
+                };
+
                 (async () =>
                 {
                         await Utils.RegisterSW();
@@ -32,7 +40,7 @@ export default function App()
 
                         try
                         {
-                                setHosts(await ListHosts());
+                                ShowHosts(await ListHosts());
                         }
                         catch (err)
                         {
@@ -45,7 +53,7 @@ export default function App()
                         switch (e.data.type)
                         {
                         case "hosts-changed":
-                                setHosts(e.data.hosts);
+                                ShowHosts(e.data.hosts);
                                 break;
                         case "fetch":
                                 HandleFetch(e);
@@ -53,21 +61,25 @@ export default function App()
                         }
                 };
 
-                // Closing the page takes the hosts it started with it
-                const OnUnload = () =>
+                // Leaving the page takes the hosts it started with it. A page kept in the
+                // back/forward cache may come back, so only stop them when it is really going.
+                const OnPageHide = e =>
                 {
+                        if (e.persisted || !navigator.serviceWorker.controller)
+                                return;
+
                         for (const hostName of OwnedHosts())
                                 Utils.PostToSW({ type: "host-stop", hostName });
                 };
 
                 navigator.serviceWorker.addEventListener("message", OnMessage);
-                window.addEventListener("unload", OnUnload);
+                window.addEventListener("pagehide", OnPageHide);
 
                 return () =>
                 {
                         live = false;
                         navigator.serviceWorker.removeEventListener("message", OnMessage);
-                        window.removeEventListener("unload", OnUnload);
+                        window.removeEventListener("pagehide", OnPageHide);
                 };
         }, []);
 

@@ -15,8 +15,7 @@ export default function PreviewOverlay({ host, onClose })
         const [path, setPath] = useState("/");
 
         const baseUrl = host ? `${SwScope()}${host.hostName}/` : "";
-        const startUrl = baseUrl + (host && host.hasIndexHtml ? "index.html" : "");
-        const current = trail.entries[trail.index] || startUrl;
+        const current = trail.entries[trail.index] || baseUrl;
 
         // Load events read the trail through the ref, so they always see the latest one
         trailRef.current = trail;
@@ -55,7 +54,7 @@ export default function PreviewOverlay({ host, onClose })
                 if (!host)
                         return;
 
-                const start = `${SwScope()}${host.hostName}/${host.hasIndexHtml ? "index.html" : ""}`;
+                const start = `${SwScope()}${host.hostName}/`;
 
                 Commit({ entries: [start], index: 0 });
                 requestedRef.current = start;

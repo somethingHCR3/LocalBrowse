@@ -1,5 +1,6 @@
 import * as Utils from "../utils.js";
 import { ZipDirectory } from "../zip.js";
+import { GuessMimeType } from "../mime.js";
 import { GenerateDirectoryListing } from "./listing.js";
 
 // Host name -> the folder handle that host serves from. A tab can serve several sources at
@@ -26,16 +27,27 @@ export function OwnedHosts()
         return [...ownedHosts];
 }
 
-async function HasIndexHtml(handle)
+// Drop the handles of hosts that have stopped, including hosts stopped from another tab
+export function RetainHosts(hostNames)
 {
-        try
+        const live = new Set(hostNames);
+
+        for (const hostName of [...serveHandles.keys()])
         {
-                await handle.getFileHandle("index.html");
-                return true;
+                if (!live.has(hostName))
+                        ForgetHost(hostName);
         }
-        catch
+}
+
+// A failure with an HTTP status, so the service worker can answer with something meaningful:
+// a missing file is a 404, a malformed path is a 400, an unreadable source is a 500.
+class ServeError extends Error
+{
+        constructor(status, message)
         {
-                return false;
+                super(message);
+                this.name = "ServeError";
+                this.status = status;
         }
 }
 
@@ -86,31 +98,24 @@ export async function PrepareSource(source, options, onStatus)
                         onProgress: (done, total) => onStatus(`Unpacked ${done} of ${total} files into RAM…`)
                 });
 
-                const hasIndexHtml = await HasIndexHtml(handle);
-
                 onStatus(zipInRam ? `Zip held in RAM${unzipIntoRam ? " and unpacked" : ""}.` : "");
 
-                return { handle, name: source.name, hasIndexHtml };
+                return { handle, name: source.name };
         }
 
         if (options.folderRam)
         {
                 onStatus("Copying folder into RAM…");
                 const handle = await CopyFolderToRam(source.handle, onStatus);
-                const hasIndexHtml = await HasIndexHtml(handle);
 
                 onStatus(`Folder held in RAM (${source.name}).`);
 
-                return { handle, name: source.name, hasIndexHtml };
+                return { handle, name: source.name };
         }
 
         onStatus("");
 
-        return {
-                handle: source.handle,
-                name: source.name,
-                hasIndexHtml: await HasIndexHtml(source.handle)
-        };
+        return { handle: source.handle, name: source.name };
 }
 
 // Fallback for browsers without the File System Access API: make a webkitdirectory file
@@ -142,82 +147,173 @@ export function FolderFromFileList(files)
         return files.length > 0 ? { kind: "folder", handle: fakeFolder, name } : null;
 }
 
-// Message from the service worker: read a file for a fetch
-export async function HandleFetch(e)
+// Message from the service worker: read a file for a fetch. The reply is either a file, a
+// redirect that adds a trailing slash, or an error with a status and a readable message.
+export async function HandleFetch(event)
 {
-        const handle = serveHandles.get(e.data.hostName);
+        const { hostName, path, port } = event.data;
+        const handle = serveHandles.get(hostName);
 
         if (!handle)
         {
-                e.data.port.postMessage({ type: "not-found" });
+                port.postMessage({
+                        type: "error",
+                        status: 404,
+                        message: "This page is not serving that source any more. Open LocalBrowse and start it again."
+                });
                 return;
         }
 
         try
         {
-                let relativeUrl = decodeURIComponent(e.data.url);
-                const urlEndsWithSlash = relativeUrl.endsWith("/");
-
-                // Strip trailing / if any, so the last token is the folder/file name
-                if (urlEndsWithSlash)
-                        relativeUrl = relativeUrl.substr(0, relativeUrl.length - 1);
-
-                // Strip query string and hash if any, since it will cause file name lookups to fail
-                const q = relativeUrl.indexOf("?");
-
-                if (q !== -1)
-                        relativeUrl = relativeUrl.substr(0, q);
-
-                const h = relativeUrl.indexOf("#");
-
-                if (h !== -1)
-                        relativeUrl = relativeUrl.substr(0, h);
-
-                // Look up through any subfolders in path.
-                // Note this uses File System Access API methods, either the real kind or a
-                // mini polyfill when using the webkitdirectory fallback.
-                const subfolderArr = relativeUrl.split("/");
-
-                let curFolderHandle = handle;
-
-                for (let i = 0, len = subfolderArr.length - 1 /* skip last */; i < len; ++i)
-                        curFolderHandle = await curFolderHandle.getDirectoryHandle(subfolderArr[i]);
-
-                // Check if the name is a directory or a file
-                let file = null;
-                const lastName = subfolderArr[subfolderArr.length - 1];
-
-                if (!lastName)          // empty name, e.g. for root /, treated as folder
-                {
-                        file = await GenerateDirectoryListing(curFolderHandle, relativeUrl);
-                }
-                else
-                {
-                        try
-                        {
-                                const listHandle = await curFolderHandle.getDirectoryHandle(lastName);
-
-                                // Require that directory listing URLs end with a slash, for relative
-                                // URLs in the listing to resolve. Without a slash it returns 404.
-                                if (listHandle && !urlEndsWithSlash)
-                                        throw new Error("expected trailing slash");
-
-                                file = await GenerateDirectoryListing(listHandle, relativeUrl);
-                        }
-                        catch
-                        {
-                                const fileHandle = await curFolderHandle.getFileHandle(lastName);
-                                file = await fileHandle.getFile();
-                        }
-                }
-
-                // Post file content back to the SW down the MessageChannel it sent
-                e.data.port.postMessage({ type: "ok", file });
+                port.postMessage(await ResolveRequest(handle, path));
         }
         catch (err)
         {
-                console.error(`Unable to serve file '${e.data.url}': `, err);
+                console.error(`Unable to serve '/${path}' from '${hostName}': `, err);
 
-                e.data.port.postMessage({ type: "not-found" });
+                const known = err instanceof ServeError;
+
+                port.postMessage({
+                        type: "error",
+                        status: known ? err.status : 500,
+                        message: known
+                                ? err.message
+                                : "The page could not read that file. It may have been moved, or permission to read the source may have been withdrawn."
+                });
         }
+}
+
+// Resolve a host-relative path against the source. Returns a served file, or a redirect when a
+// folder was requested without the trailing slash that its relative links rely on.
+async function ResolveRequest(rootHandle, rawPath)
+{
+        const { segments, isDirectoryPath } = ParsePath(rawPath);
+        const lastName = segments.length > 0 ? segments[segments.length - 1] : null;
+        const parent = await WalkDirectories(rootHandle, segments.slice(0, -1));
+
+        if (lastName === null)
+                return ServeDirectory(parent, "");
+
+        const directory = await FindDirectory(parent, lastName);
+
+        if (directory)
+        {
+                // Relative links only resolve inside the folder when the URL ends in a slash
+                if (!isDirectoryPath)
+                        return { type: "redirect" };
+
+                return ServeDirectory(directory, segments.join("/") + "/");
+        }
+
+        if (isDirectoryPath)
+        {
+                const asFile = await FindFile(parent, lastName);
+
+                throw new ServeError(404, asFile
+                        ? `'${lastName}' is a file, so there is no folder to list.`
+                        : `There is no folder named '${lastName}' in this source.`);
+        }
+
+        const file = await FindFile(parent, lastName);
+
+        if (!file)
+                throw new ServeError(404, `There is no file named '${lastName}' in this source.`);
+
+        return ServeBlob(await file.getFile(), lastName);
+}
+
+// Split the still-encoded path into folder and file names. Each segment is decoded on its own:
+// decoding the whole path first would turn an encoded slash in a file name into a folder
+// separator, and an encoded ? or # into a query or fragment.
+function ParsePath(rawPath)
+{
+        const path = rawPath.split("#")[0].split("?")[0];
+        const segments = [];
+
+        for (const part of path.split("/"))
+        {
+                if (part === "")
+                        continue;
+
+                let name;
+
+                try
+                {
+                        name = decodeURIComponent(part);
+                }
+                catch
+                {
+                        throw new ServeError(400, `The path '/${rawPath}' is not encoded correctly.`);
+                }
+
+                if (name === "." || name === "..")
+                        throw new ServeError(400, `The path '/${rawPath}' is not allowed.`);
+
+                segments.push(name);
+        }
+
+        return { segments, isDirectoryPath: path.endsWith("/") };
+}
+
+async function WalkDirectories(handle, segments)
+{
+        let directory = handle;
+
+        for (const name of segments)
+        {
+                const next = await FindDirectory(directory, name);
+
+                if (!next)
+                        throw new ServeError(404, `There is no folder named '${name}' in this source.`);
+
+                directory = next;
+        }
+
+        return directory;
+}
+
+// A folder is served as its index.html when it has one, and as a directory listing otherwise
+async function ServeDirectory(dirHandle, displayPath)
+{
+        const index = await FindFile(dirHandle, "index.html");
+
+        if (index)
+                return ServeBlob(await index.getFile(), "index.html");
+
+        return ServeBlob(await GenerateDirectoryListing(dirHandle, displayPath), "directory-listing.html");
+}
+
+async function FindDirectory(handle, name)
+{
+        try
+        {
+                return await handle.getDirectoryHandle(name);
+        }
+        catch
+        {
+                return null;
+        }
+}
+
+async function FindFile(handle, name)
+{
+        try
+        {
+                return await handle.getFileHandle(name);
+        }
+        catch
+        {
+                return null;
+        }
+}
+
+// Hand the file to the service worker with the type its name implies, so a folder and a zip
+// serve the same bytes with the same Content-Type.
+function ServeBlob(blob, name)
+{
+        const guessed = GuessMimeType(name);
+        const type = guessed === "application/octet-stream" && blob.type ? blob.type : guessed;
+
+        return { type: "file", file: new File([blob], name, { type }) };
 }
