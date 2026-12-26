@@ -1,7 +1,7 @@
-// Service worker for LocalBrowse. A source picked in the page is hosted under /host<N>/, and
-// every request below that path is answered by the page that owns the host: it reads the file
-// from the picked folder or archive. Nothing is uploaded, and nothing is stored here except
-// which host each page is running.
+// Service worker for LocalBrowse. It keeps a copy of the page so it opens with no network at
+// all, and it hosts the sources picked in the page under /host<N>/. A host request is answered
+// by the page that owns the host, which reads the file from the picked folder or archive;
+// nothing is uploaded, and the only other thing kept here is which hosts are running.
 
 // Host records live in IndexedDB, using the same idb-keyval build the page loads.
 importScripts("idb-keyval.js");
@@ -38,23 +38,273 @@ const HOST_PATH = /^(host\d*)(?:\/(.*))?$/;
 // A page that closes or hangs mid-request would otherwise leave the fetch pending forever
 const CLIENT_TIMEOUT_MS = 30000;
 
-// Install & activate: take over straight away so a host started on the first visit works
-self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
+// ---- Offline copy of the page -------------------------------------------------------------
 
-self.addEventListener("activate", event => event.waitUntil(Promise.all([
-	self.clients.claim(),
-	DeleteOldCaches()
-])));
+// Bump this when an asset in APP_ASSETS is added or removed. The cache is named after this
+// number, so a new worker builds a fresh copy and activate drops the previous one. Changing
+// only the contents of a file needs no bump: the stored copy is refreshed from the network
+// the next time it is served.
+const OFFLINE_VERSION = 1;
+const OFFLINE_CACHE_PREFIX = "localbrowse-offline-";
+const OFFLINE_CACHE = OFFLINE_CACHE_PREFIX + OFFLINE_VERSION;
 
-// An earlier version kept a copy of the page for offline use. That is gone, so clear the
-// caches it left behind rather than holding on to the space for ever.
-async function DeleteOldCaches()
+// Everything the page needs to run with no network at all. app.js already bundles src/, zip.js,
+// utils.js and mime.js, so only the files the page fetches directly are listed here.
+const APP_ASSETS = [
+	"/",			// the root URL, which serves index.html
+	"index.html",
+	"index.css",
+	"app.js",
+	"idb-keyval.js",
+	"appmanifest.json",
+	"favicon.png",
+	"favicon.svg",
+	"privacy-policy.html",
+	"fonts/Archivo-400-latin-ext.woff2",
+	"fonts/Archivo-400-latin.woff2",
+	"fonts/Archivo-500-latin-ext.woff2",
+	"fonts/Archivo-500-latin.woff2",
+	"fonts/Archivo-600-latin-ext.woff2",
+	"fonts/Archivo-600-latin.woff2",
+	"fonts/Archivo-700-latin-ext.woff2",
+	"fonts/Archivo-700-latin.woff2",
+	"fonts/IBMPlexMono-400-latin-ext.woff2",
+	"fonts/IBMPlexMono-400-latin.woff2",
+	"fonts/IBMPlexMono-500-latin-ext.woff2",
+	"fonts/IBMPlexMono-500-latin.woff2",
+	"fonts/IBMPlexMono-600-latin-ext.woff2",
+	"fonts/IBMPlexMono-600-latin.woff2",
+	"fonts/Newsreader-400-latin-ext.woff2",
+	"fonts/Newsreader-400-latin.woff2",
+	"fonts/Newsreader-500-latin-ext.woff2",
+	"fonts/Newsreader-500-latin.woff2",
+	"fonts/Newsreader-600-latin-ext.woff2",
+	"fonts/Newsreader-600-latin.woff2",
+	"fonts/Newsreader-700-latin-ext.woff2",
+	"fonts/Newsreader-700-latin.woff2",
+];
+
+// A response only replaces a stored file if it really is that file. A proxy notice, a login
+// page or a captive portal answers with HTML, so the HTML files are checked for a marker, and
+// every other file is rejected if it arrives as HTML or with an empty body.
+const APP_MARKERS = {
+	"/": 'id="root"',
+	"index.html": 'id="root"',
+	"privacy-policy.html": "LocalBrowse"
+};
+
+const CACHED_PATHS = new Set(APP_ASSETS);
+
+// Install & activate. A new worker only takes over once every file is stored, so a failed
+// install - a flaky network, a proxy error page - leaves the copy that is working in place.
+self.addEventListener("install", event => event.waitUntil(Install()));
+self.addEventListener("activate", event => event.waitUntil(Activate()));
+
+async function Install()
 {
+	await Precache();
+	await self.skipWaiting();
+}
+
+async function Activate()
+{
+	await self.clients.claim();
+
+	// Older copies are dropped only now that this version holds every file
 	for (const name of await caches.keys())
 	{
-		if (name.startsWith("localbrowse-offline-"))
+		if (name.startsWith(OFFLINE_CACHE_PREFIX) && name !== OFFLINE_CACHE)
 			await caches.delete(name);
 	}
+}
+
+// Fetch every file and check it before storing any of them: a half-written cache would break
+// the page offline exactly when it is needed.
+async function Precache()
+{
+	// Stored files are overwritten only after every one of them has been checked, so an
+	// install that fails part way leaves the copy this page is already using untouched
+	const cache = await caches.open(OFFLINE_CACHE);
+
+	const responses = await Promise.all(APP_ASSETS.map(async asset =>
+	{
+		const response = await fetch(AssetUrl(asset), { cache: "no-store" });
+
+		if (!await IsUsableResponse(asset, response))
+			throw new Error(`Unusable response for ${asset}`);
+
+		return response;
+	}));
+
+	await Promise.all(APP_ASSETS.map((asset, i) => cache.put(CacheKey(asset), responses[i])));
+
+	console.log(`[SW] Stored ${APP_ASSETS.length} files for offline use`);
+}
+
+// Path of a URL relative to the service worker scope, e.g. "app.js", or "/" for the root
+function ScopePath(url)
+{
+	const scopePath = new URL(self.registration.scope).pathname;
+	const path = new URL(url).pathname;
+
+	if (!path.startsWith(scopePath))
+		return null;
+
+	return path.slice(scopePath.length) || "/";
+}
+
+// Absolute URL for an app asset, resolved against the scope so a deployment in a subfolder works
+function AssetUrl(asset)
+{
+	return new URL(asset === "/" ? "" : asset, self.registration.scope).href;
+}
+
+// Cache key for an app path, so a request with a query string still lands on the plain entry
+function CacheKey(path)
+{
+	return AssetUrl(path);
+}
+
+async function IsUsableResponse(asset, response)
+{
+	if (!response || !response.ok || response.type !== "basic")
+		return false;
+
+	const path = asset.split("?")[0];
+	const contentType = (response.headers.get("Content-Type") || "").toLowerCase();
+	const isHtml = contentType.includes("text/html");
+
+	if (path === "/" || path.endsWith(".html"))
+	{
+		if (!isHtml)
+			return false;
+
+		const marker = APP_MARKERS[path];
+
+		return !marker || (await response.clone().text()).includes(marker);
+	}
+
+	// Anything else arriving as a page is an error page standing in for the real file
+	if (isHtml)
+		return false;
+
+	// A zero-length body means the download stopped part way
+	return (await response.clone().blob()).size > 0;
+}
+
+// Fetch a file and, if the response really is that file, store it so the next load has it
+async function FetchAndCache(asset)
+{
+	try
+	{
+		const response = await fetch(AssetUrl(asset), { cache: "no-store" });
+
+		if (!await IsUsableResponse(asset, response))
+		{
+			console.warn(`[SW] Skipping '${asset}': the network answered with something else`);
+			return null;
+		}
+
+		const cache = await caches.open(OFFLINE_CACHE);
+		await cache.put(CacheKey(asset), response.clone());
+
+		return response;
+	}
+	catch (err)
+	{
+		console.warn(`[SW] Unable to fetch '${asset}': `, err);
+		return null;
+	}
+}
+
+// The stored page answers straight away; the network is only used to refresh it for next time.
+// A load must never wait for the network: this page has to work when the connection is slow,
+// metered or gone. A deployed change therefore lands on the second load.
+async function AppFetch(event, path)
+{
+	const request = event.request;
+
+	if (request.method !== "GET" || !CACHED_PATHS.has(path))
+		return fetch(request);
+
+	const cache = await caches.open(OFFLINE_CACHE);
+	const cached = await cache.match(request, { ignoreSearch: true });
+
+	if (cached)
+	{
+		KeepAlive(event, FetchAndCache(path));
+
+		// Browsers trim stored files when space runs short, so a navigation puts back
+		// anything that has gone missing instead of leaving a cache that never heals
+		if (request.mode === "navigate")
+			KeepAlive(event, TopUpCache());
+
+		return cached;
+	}
+
+	return await FetchAndCache(path) || OfflineUnavailableResponse(path);
+}
+
+// Background work must not be able to take the response down with it
+function KeepAlive(event, promise)
+{
+	try
+	{
+		event.waitUntil(promise.catch(() => {}));
+	}
+	catch (err)
+	{
+		console.warn("[SW] Unable to keep background work alive: ", err);
+	}
+}
+
+async function TopUpCache()
+{
+	try
+	{
+		const cache = await caches.open(OFFLINE_CACHE);
+		const stored = new Set((await cache.keys()).map(request => ScopePath(request.url)));
+		const missing = APP_ASSETS.filter(asset => !stored.has(asset));
+
+		for (const asset of missing)
+			await FetchAndCache(asset);
+	}
+	catch (err)
+	{
+		console.warn("[SW] Unable to top up the offline copy: ", err);
+	}
+}
+
+async function OfflineStatus()
+{
+	const cache = await caches.open(OFFLINE_CACHE);
+	const stored = new Set((await cache.keys()).map(request => ScopePath(request.url)));
+
+	return {
+		stored: APP_ASSETS.filter(asset => stored.has(asset)).length,
+		total: APP_ASSETS.length
+	};
+}
+
+async function ReplyOfflineStatus(event)
+{
+	let status = { stored: 0, total: APP_ASSETS.length };
+
+	try
+	{
+		status = await OfflineStatus();
+	}
+	catch (err)
+	{
+		console.warn("[SW] Unable to read the offline copy: ", err);
+	}
+
+	const reply = { type: "offline-status", ...status };
+
+	if (event.ports.length > 0)
+		event.ports[0].postMessage(reply);
+	else
+		event.source?.postMessage(reply);
 }
 
 self.addEventListener("message", event =>
@@ -68,6 +318,9 @@ self.addEventListener("message", event =>
 		break;
 	case "host-list":
 		event.waitUntil(ReplyHostList(event));
+		break;
+	case "offline-status":
+		event.waitUntil(ReplyOfflineStatus(event));
 		break;
 	default:
 		console.warn(`[SW] Unknown message '${event.data?.type}'`);
@@ -221,33 +474,34 @@ async function ReplyHostList(event)
 		event.ports[0].postMessage({ type: "host-list", hosts });
 }
 
-// Main fetch event. Only host URLs are intercepted: this page's own files are left to the
-// network, so nothing about loading LocalBrowse depends on the service worker.
+// Main fetch event. Host URLs are answered by the page that owns them; this page's own files
+// come from the offline copy. Anything else is left to the network.
 self.addEventListener("fetch", event =>
 {
-	const url = new URL(event.request.url);
-
-	if (url.origin !== self.location.origin)
+	if (new URL(event.request.url).origin !== self.location.origin)
 		return;
 
-	const scopePath = new URL(self.registration.scope).pathname;
+	const path = ScopePath(event.request.url);
 
-	if (!url.pathname.startsWith(scopePath))
+	if (path === null)
 		return;
 
-	const match = HOST_PATH.exec(url.pathname.slice(scopePath.length));
+	const host = HOST_PATH.exec(path);
 
-	if (!match)
+	if (!host)
+	{
+		event.respondWith(AppFetch(event, path));
 		return;
+	}
 
 	// "/host" without the slash: relative links in the listing would resolve one level up
-	if (match[2] === undefined)
+	if (host[2] === undefined)
 	{
 		event.respondWith(RedirectResponse(event.request));
 		return;
 	}
 
-	event.respondWith(HostFetch(event, match[1], match[2]));
+	event.respondWith(HostFetch(event, host[1], host[2]));
 });
 
 async function HostFetch(event, hostName, hostPath)
@@ -395,6 +649,12 @@ function RedirectResponse(request)
 	target.hash = "";
 
 	return Response.redirect(target.href, 301);
+}
+
+// Shown when a file is neither stored nor fetchable
+function OfflineUnavailableResponse(path)
+{
+	return ErrorResponse(503, "Not available offline", `This page has not stored '${path}' yet, and the network is not answering. Load it once while online and it will work without a connection.`);
 }
 
 // Error pages carry no source content, so they escape everything interpolated into them - a

@@ -65,3 +65,36 @@ export async function ListHosts()
 
         return reply;
 }
+
+// How many of the page's own files the service worker has stored for offline use. The worker
+// that answers may still be the one being replaced, so give up rather than wait for ever.
+export async function GetOfflineStatus()
+{
+        await Utils.WaitForSWReady();
+
+        const { port1, port2 } = new MessageChannel();
+        const timeout = Utils.RejectAfterTimeout(5000, "Offline status timeout");
+
+        const reply = new Promise((resolve, reject) =>
+        {
+                port1.onmessage = e =>
+                {
+                        if (e.data?.type !== "offline-status")
+                                reject(new Error("Unexpected reply to offline-status"));
+                        else
+                                resolve({ stored: e.data.stored, total: e.data.total });
+                };
+        });
+
+        Utils.PostToSW({ type: "offline-status" }, [port2]);
+
+        try
+        {
+                return await Promise.race([reply, timeout.promise]);
+        }
+        finally
+        {
+                timeout.cancel();
+                port1.close();
+        }
+}

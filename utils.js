@@ -3,12 +3,13 @@ export async function RegisterSW()
 {
 	console.log("Registering service worker...");
 
-	
+	RequestPersistentStorage();
+
 	try {
 		const reg = await navigator.serviceWorker.register("sw.js", {
 			scope: "./",
 			// Never let the browser hand back a stored copy of the worker's imported
-			// scripts: a stale copy would keep running the previous serving code.
+			// scripts: a stale copy would keep running the previous code.
 			updateViaCache: "none"
 		});
 		console.info("Registered service worker on " + reg.scope);
@@ -159,3 +160,18 @@ export class FakeDirectory {
 		yield* this._files.entries();
 	}
 };
+
+// Ask the browser to keep this origin's storage, so the offline copy is not evicted when the
+// device runs short of space. Browsers may decline; that is not an error.
+async function RequestPersistentStorage()
+{
+	try
+	{
+		if (navigator.storage && navigator.storage.persist)
+			await navigator.storage.persist();
+	}
+	catch (err)
+	{
+		console.warn("Unable to request persistent storage: ", err);
+	}
+}

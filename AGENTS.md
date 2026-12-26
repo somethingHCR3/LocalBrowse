@@ -18,7 +18,7 @@ npm run build     # esbuild src/main.jsx -> app.js (minified, production React)
 npm run watch     # rebuild on change, with source maps
 ```
 
-`app.js` is generated — edit `src/`, never `app.js`. `sw.js`, `utils.js`, `zip.js` and `mime.js` are loaded as they are, so they need no build step.
+`app.js` is generated — edit `src/`, never `app.js`. `sw.js`, `utils.js`, `zip.js` and `mime.js` are loaded as they are, so they need no build step. Bump `OFFLINE_VERSION` in `sw.js` whenever a file is added to or removed from `APP_ASSETS`.
 
 ## Layout
 
@@ -28,20 +28,25 @@ npm run watch     # rebuild on change, with source maps
 - `src/SourcePanel.jsx` — source picker, memory options, start button, recently browsed list, running-host list, and the "How it works" text
 - `src/PreviewOverlay.jsx` — full-page preview frame, path box, and its own back/forward trail
 - `src/serve.js` — turns a picked source into a folder handle (RAM copies, zip opening), keeps `hostName -> handle`, and resolves each request: `index.html` or a generated listing for a folder, a trailing-slash redirect, a file with the type its name implies
-- `src/sw-client.js` — messages to the service worker (`host-start`, `host-stop`, `host-list`) and host URLs
+- `src/sw-client.js` — messages to the service worker (`host-start`, `host-stop`, `host-list`, `offline-status`) and host URLs
 - `src/recents.js` — recently browsed list (IndexedDB, last ten)
 - `src/listing.js` — generated directory listing page for a folder without `index.html`
 - `index.css` — the whole theme
 - `mime.js` — extension -> Content-Type table, shared by `zip.js` and `src/serve.js`
 - `zip.js` — dependency-free zip reader: central directory parsing, zip64, `DecompressionStream` inflate, and a directory tree that mimics the File System Access API
-- `utils.js` — service worker registration, storage helpers, and the `FakeDirectory` polyfill
-- `sw.js` — hosts sources under `/host<N>/` and builds the fetch responses: content type, HEAD, byte ranges, redirects and error pages
+- `utils.js` — service worker registration, the persistent storage request, storage helpers, and the `FakeDirectory` polyfill
+- `sw.js` — keeps the offline copy of the page, hosts sources under `/host<N>/`, and builds the fetch responses: content type, HEAD, byte ranges, redirects and error pages
 - `privacy-policy.html` — shares `index.css` via the `.doc-page` / `.doc` classes
 - `fonts/` — self-hosted Newsreader, Archivo, IBM Plex Mono (SIL OFL)
 
 ## Gotchas
 
-- The worker only intercepts URLs under `/host<N>/`. The page's own files are left to the network, so nothing about loading LocalBrowse depends on the worker. There is no offline cache: `caches` stays empty, and the page needs its own server each time it loads.
+- The page is served from a stored copy first. `install` precaches `APP_ASSETS` into `localbrowse-offline-<OFFLINE_VERSION>` and the fetch handler answers those paths from it, so loading the page never waits for the network. The network is only used to refresh a stored file in the background, which is why a deployed change lands on the second load.
+- Every file the page fetches must be in `APP_ASSETS` or it will be missing offline. `app.js` already bundles `src/`, `zip.js` and `mime.js`, so those are not listed; `index.html`, `index.css`, `idb-keyval.js`, the manifest, the icons, the privacy page and the fonts are. Bump `OFFLINE_VERSION` when the list changes so a fresh cache is built.
+- `IsUsableResponse()` decides whether a response may replace a stored file: not ok, not same-origin, HTML for a non-HTML path, HTML without the expected marker, or an empty body is a proxy notice, a login page or a captive portal, and none of those may reach the page or the cache. `Precache()` checks every file before storing any of them, so a failed install leaves the working copy in place, and `activate` drops older `localbrowse-offline-*` caches only after a complete install.
+- Browsers trim stored files when space runs short. A navigation served from the cache calls `TopUpCache()` to put back whatever `APP_ASSETS` says is missing, and `RegisterSW()` asks for persistent storage (`RequestPersistentStorage`) so eviction is less likely. If someone says the page stopped opening offline, read the "How it works" line first: it comes from the `offline-status` message and counts what is actually stored. A different `work-N-<hash>` host is a different site to the browser, so it has no worker and no cache.
+- Writes use fixed keys from `CacheKey(path)`, so a `?query` request cannot add a second entry, and reads use `ignoreSearch`.
+- The host path is checked before the offline assets, so `/host<N>/` still reaches the page that owns it when the network is gone; a source picked from disk or a zip keeps serving offline.
 - `sw.js` keeps host records in the service-worker IndexedDB store (`service-worker-db` / `service-worker-store`); the page's recently browsed list uses a different store (`host-page` / `host-store`, key `recent`). Do not mix them.
 - One page can run many hosts. `StartHost` gives every start a new name — the lowest free one (`host`, `host2`, …) — and only reuses a name when the page passes its own back in `hostName`, which is how a memory-option change keeps its address. Each host is stored as `{ clientId, name, startedAt }`, and entries whose client is gone are pruned on read. Never derive a name from the key count: that let a starting tab take another tab's URL.
 - Starting and stopping take `WithHostLock` in `sw.js`, because both read the host table and then write to it. Without it two tabs starting at once can both pick the same free name.

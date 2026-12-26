@@ -18,7 +18,7 @@ Choose **Folder** and pick a directory, or choose **ZIP file** and pick an archi
 
 Start another source and it is added to the same list, newest first, so one page can serve as many folders and archives as you like, each on its own address. **Stop** takes one of them down again; the rest keep serving. The list shows every host running in the browser, so a second tab of this page lists the same addresses and can stop any of them.
 
-An address only works so long as the page that serves it remains open — close that page and its addresses stop working. The page can be installed in supported browsers.
+An address only works so long as the page that serves it remains open — close that page and its addresses stop working. The page also works offline and is installable in supported browsers.
 
 ## Recently browsed
 
@@ -40,6 +40,12 @@ Each hosted source behaves like a small static file server rooted at its address
 - Nothing is cached by the browser. A file changed on disk or in the archive is picked up on the next request.
 - A missing file is a `404`, a malformed path is a `400`, and an unreadable source is a `500`. Error pages never stand in for another file.
 
+## Offline use
+
+The first time the page loads, the service worker stores every file it needs, so the window itself opens with no network at all. A source picked from disk or a zip keeps serving at its address while offline too, since the files never leave the machine.
+
+The stored copy answers straight away and is refreshed from the network in the background, so loading the page never waits on a slow connection. A deployed change therefore appears on the second load. The **How it works** panel says how many files are stored.
+
 ## Memory options
 
 By default every file is read when a page requests it, which keeps memory use low and works for sources of any size.
@@ -53,7 +59,7 @@ Anything held in RAM loads pages faster, at the cost of memory and a short setup
 
 - The files are served from a subfolder. Serving from the origin root is not supported, as it complicates loading this page and supporting multiple hosts.
 - The hosted files cannot register their own service worker. The browser enforces that the SW script is loaded from the network, where it will return 404.
-- The service worker answers the host addresses only. The page itself loads normally from whichever server hosts it, so a deployed change appears on the next reload.
+- The page is served from a stored copy first, so an updated deployment appears on the second load. A different `work-N-<hash>` address is a different site to the browser, so it starts with an empty copy.
 - Zip support needs `DecompressionStream` (Chrome 103+, Firefox 113+, Safari 16.4+) and handles stored and deflated entries, including zip64. Encrypted archives are not supported.
 
 The vast majority of web APIs will work, which covers most client-side web content such as HTML5 games and static websites.
@@ -82,11 +88,11 @@ npm run build     # rebuild app.js from src/
 npm run watch     # rebuild on change, with source maps
 ```
 
-`index.html` is a shell: it loads `idb-keyval.js` for storage and `app.js` for everything else. `index.css` holds the whole theme. `sw.js`, `utils.js`, `zip.js` and `mime.js` are served as they are, with no build step.
+`index.html` is a shell: it loads `idb-keyval.js` for storage and `app.js` for everything else. `index.css` holds the whole theme. `sw.js`, `utils.js`, `zip.js` and `mime.js` are served as they are, with no build step. Bump `OFFLINE_VERSION` in `sw.js` when a file is added to or removed from `APP_ASSETS`; other changes reach the browser through the background refresh, one load later.
 
 ## Design
 
-The interface uses a paper-and-ink editorial theme: a warm cream background, Newsreader for display type, Archivo for body text and IBM Plex Mono for labels and controls. Fonts are self-hosted in `fonts/` (SIL Open Font License) so no font is requested from a third party.
+The interface uses a paper-and-ink editorial theme: a warm cream background, Newsreader for display type, Archivo for body text and IBM Plex Mono for labels and controls. Fonts are self-hosted in `fonts/` (SIL Open Font License) so the page keeps working offline and no font is requested from a third party.
 
 ## Credits
 
