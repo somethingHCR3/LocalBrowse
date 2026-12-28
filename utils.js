@@ -36,22 +36,34 @@ export function RejectAfterTimeout(ms, message)
 
 export async function WaitForSWReady()
 {
-	// If there is no controller service worker, wait for up to 4 seconds for the Service Worker to complete initialisation.
-	if (navigator.serviceWorker && !navigator.serviceWorker.controller)
+	const sw = navigator.serviceWorker;
+
+	if (!sw || sw.controller)
+		return;
+
+	const controlled = new Promise(resolve =>
+		sw.addEventListener("controllerchange", resolve, { once: true }));
+
+	// A hard reload opens the page with no controller although the worker is already active,
+	// and the worker does not take the page over again unless it is asked to
+	const claimed = sw.ready.then(registration =>
 	{
-		// Create a promise that resolves when the "controllerchange" event fires.
-		const controllerChangePromise = new Promise(resolve =>
-			navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
-		
-		// Race with a 4-second timeout.
-		const timeout = RejectAfterTimeout(4000, "SW ready timeout");
-		
-		await Promise.race([
-			controllerChangePromise,
-			timeout.promise
-		]);
-		
-		// Did not reject due to timeout: cancel the rejection to avoid breaking in debugger
+		if (sw.controller)
+			return;
+
+		registration.active.postMessage({ type: "claim" });
+		return controlled;
+	});
+
+	// Allow for a first visit, where the worker only activates once the whole page is stored
+	const timeout = RejectAfterTimeout(30000, "The service worker did not start. Reload the page and try again.");
+
+	try
+	{
+		await Promise.race([claimed, timeout.promise]);
+	}
+	finally
+	{
 		timeout.cancel();
 	}
 }

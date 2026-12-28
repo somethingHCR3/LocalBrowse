@@ -310,6 +310,9 @@ async function ReplyOfflineStatus(event)
 self.addEventListener("message", event =>
 {
 	switch (event.data?.type) {
+	case "claim":
+		event.waitUntil(self.clients.claim());
+		break;
 	case "host-start":
 		event.waitUntil(StartHost(event));
 		break;
