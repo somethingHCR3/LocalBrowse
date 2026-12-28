@@ -1,22 +1,25 @@
 {
-	"lang": "en",
-	"dir": "ltr",
-	"name": "LocalBrowse",
-	"short_name": "LocalBrowse",
-	"description": "Serve a local folder of files in your browser for easy testing without having to run a server.",
-	"icons": [{
-		"src": "favicon.png",
-		"type": "image/png",
-		"sizes": "512x512"
-	}, {
-		"src": "favicon.svg",
-		"type": "image/svg+xml",
-		"sizes": "513x513"
-	}],
-	"scope": "/",
-	"start_url": "/",
-	"id": "/",
-	"display": "standalone",
-	"background_color": "#f1ebdf",
-	"theme_color": "#f1ebdf"
+        "lang": "en",
+        "dir": "ltr",
+        "name": "LocalBrowse",
+        "short_name": "LocalBrowse",
+        "description": "Serve a local folder of files in your browser for easy testing without having to run a server.",
+        "icons": [
+                {
+                        "src": "favicon.png",
+                        "type": "image/png",
+                        "sizes": "512x512"
+                },
+                {
+                        "src": "favicon.svg",
+                        "type": "image/svg+xml",
+                        "sizes": "513x513"
+                }
+        ],
+        "scope": "./",
+        "start_url": "./",
+        "id": "./",
+        "display": "standalone",
+        "background_color": "#f1ebdf",
+        "theme_color": "#f1ebdf"
 }
